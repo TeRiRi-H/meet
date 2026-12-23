@@ -150,7 +150,7 @@
 
 ### TASK-009：初始化 Next.js 15 前端骨架、首页双入口与 `/demo` 交互剧场
 
-- 状态：[ ]
+- 状态：[x]
 - 模块 / 包：`web/`
 - 目标路径或符号：`web/package.json`、`web/src/lib/{api,types,nav_links}.ts`、`web/src/app/{layout,page,demo/page}.tsx`、`web/src/components/{DemoTheater,CandidateCard,ConflictChoiceCard,GroupMessageModal}.tsx`
 - 追溯至：REQ-001、REQ-002、REQ-009、NFR-006、DES-002、DES-009、PLAN-003
@@ -168,7 +168,7 @@
 
 ### TASK-010：实现 V1 真实聚会结构化工作台前端页面
 
-- 状态：[ ]
+- 状态：[x]
 - 模块 / 包：`web/src/app/new`、`web/src/app/host/[id]`、`web/src/components/`
 - 目标路径或符号：`web/src/app/new/page.tsx`、`web/src/app/host/[id]/page.tsx`、`web/src/components/{HubPicker,StrategyTabs,QuickChatBar,ManualRestaurantDialog}.tsx`
 - 追溯至：REQ-003、REQ-005、REQ-006、REQ-007、REQ-008、REQ-009、NFR-004、DES-002、DES-005、DES-006、PLAN-003
@@ -219,7 +219,7 @@
 
 ### TASK-013：实现 V2 多人协作、OG 预览卡片、投票与正式聚会卡片前端
 
-- 状态：[ ]
+- 状态：[x]
 - 模块 / 包：`web/src/app/g/[code]`、`web/src/lib/sse.ts`、`web/src/components/`
 - 目标路径或符号：`web/src/app/g/[code]/page.tsx`（含 `generateMetadata` 输出脱敏 OG）、`web/src/lib/sse.ts`、`web/src/components/{InvitePanel,ParticipantForm,VoteBar,ConfirmedCard}.tsx`
 - 追溯至：REQ-010、REQ-011、REQ-012、REQ-013、REQ-009、DES-007、DES-008、DES-009、PLAN-004
@@ -237,7 +237,7 @@
 
 ### TASK-014：实现 V3 天气在线实时分析与成员退出/晚到即时重算
 
-- 状态：[ ]
+- 状态：[x]
 - 模块 / 包：`backend/app/api/weather.py`、`backend/app/services/weather.py`、`web/src/components/WeatherAlertBanner.tsx`
 - 追溯至：REQ-014、DES-010、PLAN-005
 - 依赖：TASK-006、TASK-012、TASK-013
@@ -255,7 +255,7 @@
 
 ### TASK-015：实现 V3 无感本机授权记忆、跨设备恢复码与 `/memory` 管理页
 
-- 状态：[ ]
+- 状态：[x]
 - 模块 / 包：`backend/app/services/memory.py`、`backend/app/api/memory.py`、`web/src/app/memory/page.tsx`
 - 追溯至：REQ-015、NFR-002、DES-011、PLAN-005
 - 依赖：TASK-004、TASK-009
@@ -273,7 +273,7 @@
 
 ### TASK-016：实现价值验证埋点、`/admin/metrics` 看板与每日 `03:00` 轻清理
 
-- 状态：[ ]
+- 状态：[x]
 - 模块 / 包：`backend/app/services/metrics.py`、`backend/app/api/admin.py`、`backend/app/workers/cleanup.py`、`web/src/app/admin/metrics/page.tsx`
 - 追溯至：REQ-015、NFR-003、NFR-005、DES-012、PLAN-006
 - 依赖：TASK-008、TASK-012、TASK-015
