@@ -194,6 +194,8 @@ class GatheringService:
         expected_revision: int | None = None,
     ) -> int:
         target_rev = expected_revision if expected_revision is not None else gathering.revision
+        if gathering.revision != target_rev:
+            raise RevisionConflictError()
         stmt = (
             update(Gathering)
             .where(Gathering.id == gathering.id, Gathering.revision == target_rev)

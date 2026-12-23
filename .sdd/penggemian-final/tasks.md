@@ -185,7 +185,7 @@
 
 ### TASK-011：实现 V2 字段级隐私 DTO 投影、邀请协作与自我撤回 API
 
-- 状态：[ ]
+- 状态：[x]
 - 模块 / 包：`backend/app/services/{privacy,collaboration}.py`、`backend/app/schemas/views.py`、`backend/app/api/collab.py`
 - 追溯至：REQ-010、REQ-011、NFR-002、DES-007、PLAN-004
 - 依赖：TASK-008
@@ -202,7 +202,7 @@
 
 ### TASK-012：实现 V2 `revision` 乐观锁、`stale`、投票与进程内 SSE 广播
 
-- 状态：[ ]
+- 状态：[x]
 - 模块 / 包：`backend/app/services/collaboration.py`、`backend/app/api/collab.py`
 - 追溯至：REQ-012、REQ-013、NFR-001、DES-008、PLAN-004
 - 依赖：TASK-011
