@@ -1,0 +1,72 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: penggemian
+      POSTGRES_USER: penggemian
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_pg_password}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U penggemian -d penggemian"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  api:
+    build:
+      context: ..
+      dockerfile: backend/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      APP_ENV: production
+      DOMAIN: ${DOMAIN:-localhost}
+      APP_SECRET_KEY: ${APP_SECRET_KEY}
+      ADMIN_TOKEN: ${ADMIN_TOKEN}
+      DATABASE_URL: postgresql+asyncpg://penggemian:${POSTGRES_PASSWORD:-change_me_pg_password}@postgres:5432/penggemian
+      DEFAULT_CITIES: ${DEFAULT_CITIES:-beijing,shanghai}
+      MAP_PROVIDER_MODE: ${MAP_PROVIDER_MODE:-mock}
+      AMAP_API_KEY: ${AMAP_API_KEY:-}
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-deepseek-chat}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      ALLOW_INSECURE_COOKIES: "false"
+      ENABLE_CLEANUP_SCHEDULER: "true"
+
+  web:
+    build:
+      context: ..
+      dockerfile: web/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      INTERNAL_API_URL: http://api:8000
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - api
+      - web
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  pg_data:
+  caddy_data:
+  caddy_config:

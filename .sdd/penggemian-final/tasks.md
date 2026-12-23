@@ -290,7 +290,7 @@
 
 ### TASK-017：编写 4 容器 Docker Compose、Caddyfile、自动备份脚本与 README
 
-- 状态：[ ]
+- 状态：[x]
 - 模块 / 包：`deploy/`、`backend/Dockerfile`、`web/Dockerfile`、`README.md`
 - 目标路径或符号：`backend/Dockerfile`、`web/Dockerfile`、`deploy/{docker-compose.yml,Caddyfile,.env.example,scripts/backup.sh}`、`README.md`
 - 追溯至：NFR-005、DES-001、DES-012、PLAN-006
@@ -308,7 +308,7 @@
 
 ### TASK-018：执行全量质量检查、构建校验与端到端冒烟验收
 
-- 状态：[ ]
+- 状态：[x]
 - 模块 / 包：全仓
 - 目标路径或符号：`backend/`、`web/`、`deploy/`
 - 追溯至：REQ-001–REQ-015、NFR-001–NFR-006、DES-001–DES-012、PLAN-006
@@ -352,7 +352,7 @@
 
 ## 最终整体验证
 
-- [ ] 新增与受影响 `pytest` 全部通过。
-- [ ] `ruff check` 与 `pnpm --dir web tsc --noEmit` / `lint` / `build` 全部通过。
-- [ ] 兼容性、数据库迁移、`alembic downgrade` 回滚与 4 容器 Compose 校验已核对。
-- [ ] 范围内所有 `REQ-*` / `NFR-*` 均已被至少一个 `TASK-*` 覆盖（21/21 全覆盖）。
+- [x] 新增与受影响 `pytest` 全部通过。
+- [x] `ruff check` 与 `pnpm --dir web tsc --noEmit` / `lint` / `build` 全部通过。
+- [x] 兼容性、数据库迁移、`alembic downgrade` 回滚与 4 容器 Compose 校验已核对。
+- [x] 范围内所有 `REQ-*` / `NFR-*` 均已被至少一个 `TASK-*` 覆盖（21/21 全覆盖）。

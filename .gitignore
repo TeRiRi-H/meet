@@ -16,6 +16,7 @@ node_modules/
 web/.next/
 web/out/
 .pnpm-store/
+*.tsbuildinfo
 
 # Env & secrets
 .env
