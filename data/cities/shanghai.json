@@ -1,0 +1,33 @@
+{
+  "city": "shanghai",
+  "city_name": "上海",
+  "city_code": "021",
+  "adcode": "310000",
+  "hubs": [
+    {"id": "sh_peoplesq", "name": "人民广场站", "aliases": ["人民广场", "人广", "renminguangchang", "来福士"], "lng": 121.4751, "lat": 31.2328, "business_area": "人民广场", "lines": ["1号线", "2号线", "8号线"], "is_hot_area": true},
+    {"id": "sh_jingantemple", "name": "静安寺站", "aliases": ["静安寺", "jingansi", "芮欧", "久光"], "lng": 121.4455, "lat": 31.2238, "business_area": "静安寺", "lines": ["2号线", "7号线", "14号线"], "is_hot_area": true},
+    {"id": "sh_xujiahui", "name": "徐家汇站", "aliases": ["徐家汇", "xujiahui", "美罗城", "港汇"], "lng": 121.4368, "lat": 31.1953, "business_area": "徐家汇", "lines": ["1号线", "9号线", "11号线"], "is_hot_area": true},
+    {"id": "sh_xintiandi", "name": "一大会址·新天地站", "aliases": ["新天地", "xintiandi", "马当路"], "lng": 121.4753, "lat": 31.2162, "business_area": "新天地", "lines": ["10号线", "13号线"], "is_hot_area": true},
+    {"id": "sh_lujiazui", "name": "陆家嘴站", "aliases": ["陆家嘴", "lujiazui", "国金", "IFC", "正大"], "lng": 121.5023, "lat": 31.2381, "business_area": "陆家嘴", "lines": ["2号线", "14号线"], "is_hot_area": true},
+    {"id": "sh_shijidadao", "name": "世纪大道站", "aliases": ["世纪大道", "shijidadao", "世纪汇"], "lng": 121.5270, "lat": 31.2286, "business_area": "世纪大道", "lines": ["2号线", "4号线", "6号线", "9号线"], "is_hot_area": true},
+    {"id": "sh_nanjingdong", "name": "南京东路站", "aliases": ["南京东路", "外滩", "nanjingdonglu"], "lng": 121.4846, "lat": 31.2381, "business_area": "外滩/南京东路", "lines": ["2号线", "10号线"], "is_hot_area": true},
+    {"id": "sh_nanjingxi", "name": "南京西路站", "aliases": ["南京西路", "南西", "太古汇", "nanjingxilu"], "lng": 121.4601, "lat": 31.2299, "business_area": "南京西路", "lines": ["2号线", "12号线", "13号线"], "is_hot_area": true},
+    {"id": "sh_zhongshanpark", "name": "中山公园站", "aliases": ["中山公园", "zhongshangongyuan", "龙之梦"], "lng": 121.4163, "lat": 31.2185, "business_area": "中山公园", "lines": ["2号线", "3号线", "4号线"], "is_hot_area": true},
+    {"id": "sh_shaanxinan", "name": "陕西南路站", "aliases": ["陕西南路", "环贸", "iapm", "淮海路"], "lng": 121.4590, "lat": 31.2152, "business_area": "淮海中路", "lines": ["1号线", "10号线", "12号线"], "is_hot_area": true},
+    {"id": "sh_changshoulu", "name": "长寿路站", "aliases": ["长寿路", "changshoulu"], "lng": 121.4383, "lat": 31.2414, "business_area": "长寿路", "lines": ["7号线", "13号线"], "is_hot_area": true},
+    {"id": "sh_wujiaochang", "name": "五角场站", "aliases": ["五角场", "wujiaochang", "合生汇", "大学路"], "lng": 121.5149, "lat": 31.2981, "business_area": "五角场", "lines": ["10号线"], "is_hot_area": true},
+    {"id": "sh_hongkou", "name": "虹口足球场站", "aliases": ["虹口足球场", "虹足", "凯德虹口"], "lng": 121.4793, "lat": 31.2719, "business_area": "虹口", "lines": ["3号线", "8号线"], "is_hot_area": true},
+    {"id": "sh_dapu", "name": "打浦桥站", "aliases": ["打浦桥", "田子坊", "日月光", "dapuqiao"], "lng": 121.4694, "lat": 31.2063, "business_area": "打浦桥/田子坊", "lines": ["9号线"], "is_hot_area": true},
+    {"id": "sh_dongfangtiyu", "name": "东方体育中心站", "aliases": ["东体", "前滩", "太古里", "qian tan"], "lng": 121.4800, "lat": 31.1534, "business_area": "前滩", "lines": ["6号线", "8号线", "11号线"], "is_hot_area": true},
+    {"id": "sh_caojiadu", "name": "武宁路站", "aliases": ["武宁路", "曹家渡", "wuninglu"], "lng": 121.4307, "lat": 31.2351, "business_area": "曹家渡", "lines": ["13号线", "14号线"], "is_hot_area": false},
+    {"id": "sh_hanzhong", "name": "汉中路站", "aliases": ["汉中路", "hanzhonglu"], "lng": 121.4586, "lat": 31.2415, "business_area": "苏河湾", "lines": ["1号线", "12号线", "13号线"], "is_hot_area": false},
+    {"id": "sh_tiantong", "name": "天潼路站", "aliases": ["天潼路", "北外滩", "tiantonglu"], "lng": 121.4819, "lat": 31.2439, "business_area": "北外滩", "lines": ["10号线", "12号线"], "is_hot_area": true},
+    {"id": "sh_laoximen", "name": "老西门站", "aliases": ["老西门", "laoximen"], "lng": 121.4841, "lat": 31.2191, "business_area": "老西门", "lines": ["8号线", "10号线"], "is_hot_area": false},
+    {"id": "sh_zhangjiang", "name": "张江高科站", "aliases": ["张江", "zhangjiang", "长泰广场"], "lng": 121.5877, "lat": 31.2019, "business_area": "张江", "lines": ["2号线"], "is_hot_area": false},
+    {"id": "sh_caohejing", "name": "漕河泾开发区站", "aliases": ["漕河泾", "caohejing"], "lng": 121.3976, "lat": 31.1704, "business_area": "漕河泾", "lines": ["9号线"], "is_hot_area": false},
+    {"id": "sh_hongqiao_hub", "name": "虹桥火车站", "aliases": ["虹桥", "虹桥天地", "hongqiao"], "lng": 121.3204, "lat": 31.1941, "business_area": "虹桥商务区", "lines": ["2号线", "10号线", "17号线"], "is_hot_area": true},
+    {"id": "sh_longyang", "name": "龙阳路站", "aliases": ["龙阳路", "longyanglu"], "lng": 121.5576, "lat": 31.2036, "business_area": "龙阳路", "lines": ["2号线", "7号线", "16号线", "18号线"], "is_hot_area": false},
+    {"id": "sh_xinzhuang", "name": "莘庄站", "aliases": ["莘庄", "xinzhuang", "仲盛"], "lng": 121.3853, "lat": 31.1112, "business_area": "莘庄", "lines": ["1号线", "5号线"], "is_hot_area": false},
+    {"id": "sh_baoshan", "name": "宝山路站", "aliases": ["宝山路", "baoshanlu"], "lng": 121.4765, "lat": 31.2512, "business_area": "宝山路", "lines": ["3号线", "4号线"], "is_hot_area": false}
+  ]
+}

@@ -4,7 +4,7 @@
 
 ### TASK-001：初始化后端工程骨架、配置与安全/日志/并发基座
 
-- 状态：[ ]
+- 状态：[x]
 - 模块 / 包：`backend/app/core`、`backend/pyproject.toml`
 - 目标路径或符号：`backend/pyproject.toml`、`backend/app/core/{config,security,logging,rate_limit,event_bus,exceptions}.py`、`backend/app/main.py`、`backend/app/api/health.py`
 - 追溯至：NFR-002、NFR-003、NFR-005、NFR-006、DES-001、DES-007、DES-008、PLAN-001
@@ -22,7 +22,7 @@
 
 ### TASK-002：建立重点城市本地地铁站与热门商圈静态库
 
-- 状态：[ ]
+- 状态：[x]
 - 模块 / 包：`data/cities`、`backend/app/providers/city_hubs.py`
 - 目标路径或符号：`data/cities/beijing.json`、`data/cities/shanghai.json`、`backend/app/providers/city_hubs.py`（`CityHubRegistry.search_hubs`）
 - 追溯至：REQ-003、NFR-001、DES-004、PLAN-001
@@ -40,7 +40,7 @@
 
 ### TASK-003：实现纯 Python 确定性决策引擎与黄金测试集
 
-- 状态：[ ]
+- 状态：[x]
 - 模块 / 包：`backend/app/engine`
 - 目标路径或符号：`backend/app/engine/{types,demo_data,validator,ranker,conflict_resolver,weather_impact}.py`、`backend/tests/{test_engine_golden,test_engine_weather}.py`
 - 追溯至：REQ-002、REQ-005、REQ-006、REQ-007、REQ-014、NFR-001、DES-003、DES-005、DES-010、PLAN-001
@@ -59,7 +59,7 @@
 
 ### TASK-004：设计 PostgreSQL 11 张表 ORM 模型与 Alembic 初始迁移
 
-- 状态：[ ]
+- 状态：[x]
 - 模块 / 包：`backend/app/models`、`backend/alembic`
 - 目标路径或符号：`backend/app/models/{base,memory,gathering,participant,restaurant,snapshot,vote,cache,analytics}.py`、`backend/alembic/versions/0001_initial.py`
 - 追溯至：REQ-011、REQ-012、REQ-013、REQ-015、NFR-002、NFR-003、DES-001、DES-007、DES-008、DES-011、DES-012、PLAN-001

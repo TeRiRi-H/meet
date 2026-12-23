@@ -1,0 +1,33 @@
+{
+  "city": "beijing",
+  "city_name": "北京",
+  "city_code": "010",
+  "adcode": "110000",
+  "hubs": [
+    {"id": "bj_guomao", "name": "国贸站", "aliases": ["国贸", "guomao", "CBD", "建外SOHO"], "lng": 116.4618, "lat": 39.9088, "business_area": "国贸商圈", "lines": ["1号线", "10号线"], "is_hot_area": true},
+    {"id": "bj_sanlitun", "name": "团结湖站", "aliases": ["三里屯", "团结湖", "sanlitun", "太古里"], "lng": 116.4615, "lat": 39.9341, "business_area": "三里屯", "lines": ["10号线"], "is_hot_area": true},
+    {"id": "bj_wangjing", "name": "望京站", "aliases": ["望京", "wangjing", "望京SOHO", "合生麒麟社"], "lng": 116.4694, "lat": 39.9985, "business_area": "望京商圈", "lines": ["14号线", "15号线"], "is_hot_area": true},
+    {"id": "bj_zhongguancun", "name": "中关村站", "aliases": ["中关村", "zgc", "海淀黄庄", "zhongguancun"], "lng": 116.3167, "lat": 39.9839, "business_area": "中关村", "lines": ["4号线"], "is_hot_area": true},
+    {"id": "bj_xidan", "name": "西单站", "aliases": ["西单", "xidan", "大悦城"], "lng": 116.3741, "lat": 39.9073, "business_area": "西单商圈", "lines": ["1号线", "4号线"], "is_hot_area": true},
+    {"id": "bj_wangfujing", "name": "王府井站", "aliases": ["王府井", "wangfujing", "东单"], "lng": 116.4114, "lat": 39.9083, "business_area": "王府井", "lines": ["1号线", "8号线"], "is_hot_area": true},
+    {"id": "bj_xizhimen", "name": "西直门站", "aliases": ["西直门", "xizhimen", "凯德MALL"], "lng": 116.3554, "lat": 39.9405, "business_area": "西直门", "lines": ["2号线", "4号线", "13号线"], "is_hot_area": true},
+    {"id": "bj_dongzhimen", "name": "东直门站", "aliases": ["东直门", "dongzhimen", "簋街", "来福士"], "lng": 116.4337, "lat": 39.9412, "business_area": "东直门/簋街", "lines": ["2号线", "13号线", "首都机场线"], "is_hot_area": true},
+    {"id": "bj_wudaokou", "name": "五道口站", "aliases": ["五道口", "wudaokou", "宇宙中心"], "lng": 116.3378, "lat": 39.9929, "business_area": "五道口", "lines": ["13号线"], "is_hot_area": true},
+    {"id": "bj_xierqi", "name": "西二旗站", "aliases": ["西二旗", "xierqi", "软件园", "后厂村"], "lng": 116.3063, "lat": 40.0528, "business_area": "西二旗", "lines": ["13号线", "昌平线"], "is_hot_area": false},
+    {"id": "bj_shuangjing", "name": "双井站", "aliases": ["双井", "shuangjing", "富力广场"], "lng": 116.4622, "lat": 39.8936, "business_area": "双井商圈", "lines": ["7号线", "10号线"], "is_hot_area": true},
+    {"id": "bj_dawangu", "name": "大望路站", "aliases": ["大望路", "dawanglu", "SKP", "华贸", "合生汇"], "lng": 116.4773, "lat": 39.9083, "business_area": "大望路/合生汇", "lines": ["1号线", "14号线"], "is_hot_area": true},
+    {"id": "bj_jiulongshan", "name": "九龙山站", "aliases": ["九龙山", "合生汇", "jiulongshan"], "lng": 116.4787, "lat": 39.8926, "business_area": "合生汇", "lines": ["7号线", "14号线"], "is_hot_area": true},
+    {"id": "bj_chaoyangmen", "name": "朝阳门站", "aliases": ["朝阳门", "chaoyangmen", "悠唐", "银河SOHO"], "lng": 116.4345, "lat": 39.9245, "business_area": "朝阳门", "lines": ["2号线", "6号线"], "is_hot_area": true},
+    {"id": "bj_nanluogu", "name": "南锣鼓巷站", "aliases": ["南锣鼓巷", "南锣", "鼓楼", "nanluoguxiang"], "lng": 116.4036, "lat": 39.9336, "business_area": "南锣鼓巷", "lines": ["6号线", "8号线"], "is_hot_area": true},
+    {"id": "bj_chongwenmen", "name": "崇文门站", "aliases": ["崇文门", "chongwenmen", "新世界"], "lng": 116.4170, "lat": 39.9009, "business_area": "崇文门", "lines": ["2号线", "5号线"], "is_hot_area": true},
+    {"id": "bj_beixinqiao", "name": "北新桥站", "aliases": ["北新桥", "簋街", "beixinqiao"], "lng": 116.4169, "lat": 39.9408, "business_area": "簋街", "lines": ["5号线"], "is_hot_area": true},
+    {"id": "bj_hujialou", "name": "呼家楼站", "aliases": ["呼家楼", "hujialou", "好世界"], "lng": 116.4619, "lat": 39.9234, "business_area": "呼家楼", "lines": ["6号线", "10号线"], "is_hot_area": false},
+    {"id": "bj_jintailu", "name": "金台路站", "aliases": ["金台路", "jintailu", "红领巾桥"], "lng": 116.4783, "lat": 39.9232, "business_area": "金台路", "lines": ["6号线", "14号线"], "is_hot_area": false},
+    {"id": "bj_liufang", "name": "柳芳站", "aliases": ["柳芳", "liufang"], "lng": 116.4332, "lat": 39.9583, "business_area": "和平里", "lines": ["13号线"], "is_hot_area": false},
+    {"id": "bj_sanyuanqiao", "name": "三元桥站", "aliases": ["三元桥", "sanyuanqiao", "凤凰汇"], "lng": 116.4569, "lat": 39.9616, "business_area": "三元桥", "lines": ["10号线", "首都机场线"], "is_hot_area": true},
+    {"id": "bj_gongzhufen", "name": "公主坟站", "aliases": ["公主坟", "gongzhufen"], "lng": 116.3099, "lat": 39.9074, "business_area": "公主坟", "lines": ["1号线", "10号线"], "is_hot_area": false},
+    {"id": "bj_jiaomenxi", "name": "角门西站", "aliases": ["角门西", "jiaomenxi", "马家堡"], "lng": 116.3711, "lat": 39.8458, "business_area": "角门西", "lines": ["4号线", "10号线"], "is_hot_area": false},
+    {"id": "bj_huilongguan", "name": "回龙观站", "aliases": ["回龙观", "huilongguan"], "lng": 116.3360, "lat": 40.0706, "business_area": "回龙观", "lines": ["13号线"], "is_hot_area": false},
+    {"id": "bj_tiantongyuan", "name": "天通苑站", "aliases": ["天通苑", "tiantongyuan"], "lng": 116.4126, "lat": 40.0752, "business_area": "天通苑", "lines": ["5号线"], "is_hot_area": false}
+  ]
+}
