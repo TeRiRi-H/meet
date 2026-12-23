@@ -77,7 +77,7 @@
 
 ### TASK-005：实现 Provider 抽象、持久缓存、2.5 QPS 令牌桶与 Singleflight
 
-- 状态：[ ]
+- 状态：[x]
 - 模块 / 包：`backend/app/providers`
 - 目标路径或符号：`backend/app/providers/{base,cache,limiter,mock}.py`
 - 追溯至：REQ-003、REQ-004、NFR-003、DES-004、PLAN-002
@@ -95,7 +95,7 @@
 
 ### TASK-006：实现高德单主源适配器（路径规划 v5 / POI v5 / 天气 v3）
 
-- 状态：[ ]
+- 状态：[x]
 - 模块 / 包：`backend/app/providers/amap.py`
 - 目标路径或符号：`backend/app/providers/amap.py`（`AmapProvider`）
 - 追溯至：REQ-004、REQ-005、REQ-014、NFR-003、DES-004、PLAN-002
@@ -113,7 +113,7 @@
 
 ### TASK-007：实现 Agent 编排层、`FactVerifier` 与确定性群消息/日历生成器
 
-- 状态：[ ]
+- 状态：[x]
 - 模块 / 包：`backend/app/agent`、`backend/app/services/export.py`
 - 目标路径或符号：`backend/app/agent/{schemas,llm_client,patcher,fact_verifier,templates}.py`、`backend/app/services/export.py`
 - 追溯至：REQ-008、REQ-009、NFR-004、DES-006、DES-009、PLAN-002
