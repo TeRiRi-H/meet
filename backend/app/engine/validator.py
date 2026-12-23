@@ -180,6 +180,9 @@ def _check_open_hours(
     etas = [item.eta for item in member_routes if item.eta is not None]
     start_dt = min(etas) if etas else target_time
     end_dt = target_time + timedelta(minutes=dining_duration_min)
+    if target_time.tzinfo is not None:
+        start_dt = start_dt.astimezone(target_time.tzinfo)
+        end_dt = end_dt.astimezone(target_time.tzinfo)
     req_start = start_dt.hour * 60 + start_dt.minute
     req_end = end_dt.hour * 60 + end_dt.minute
     if req_end < req_start:

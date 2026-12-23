@@ -62,6 +62,9 @@ class SingleflightGroup:
             return result
         except BaseException as exc:
             future.set_exception(exc)
+            # Mark exception retrieved when no follower awaited this future.
+            if not future.cancelled():
+                future.exception()
             raise
         finally:
             async with self._lock:

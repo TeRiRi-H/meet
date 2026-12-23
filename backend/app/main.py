@@ -5,6 +5,11 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
+from app.agent.llm_client import OpenAICompatibleClient
+from app.agent.patcher import AgentPatcher
+from app.api.cities import router as cities_router
+from app.api.demo import router as demo_router
+from app.api.gatherings import router as gatherings_router
 from app.api.health import router as health_router
 from app.core.config import Settings, get_settings
 from app.core.db import build_engine, build_session_factory
@@ -13,6 +18,9 @@ from app.core.exceptions import DomainError
 from app.core.logging import configure_logging, get_logger, request_id_ctx
 from app.core.rate_limit import InMemorySlidingWindowRateLimiter
 from app.core.security import FieldEncryptor
+from app.providers.city_hubs import CityHubRegistry
+from app.providers.factory import build_providers
+from app.services.gathering import GatheringService
 
 logger = get_logger(__name__)
 
@@ -36,12 +44,36 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         lifespan=lifespan,
     )
     engine = build_engine(cfg.database_url)
+    session_factory = build_session_factory(engine)
+    encryptor = FieldEncryptor(cfg.app_secret_key)
+    event_bus = InMemoryEventBus()
+    rate_limiter = InMemorySlidingWindowRateLimiter()
+    city_hubs = CityHubRegistry(cities=cfg.default_city_list)
+    providers = build_providers(cfg, city_hubs, session_factory=session_factory)
+    llm_client = OpenAICompatibleClient(
+        cfg.llm_base_url,
+        cfg.llm_api_key,
+        cfg.llm_model,
+        timeout_seconds=cfg.llm_timeout_seconds,
+    )
+    agent_patcher = AgentPatcher(llm_client)
+
     app.state.settings = cfg
     app.state.db_engine = engine
-    app.state.session_factory = build_session_factory(engine)
-    app.state.encryptor = FieldEncryptor(cfg.app_secret_key)
-    app.state.event_bus = InMemoryEventBus()
-    app.state.rate_limiter = InMemorySlidingWindowRateLimiter()
+    app.state.session_factory = session_factory
+    app.state.encryptor = encryptor
+    app.state.event_bus = event_bus
+    app.state.rate_limiter = rate_limiter
+    app.state.city_hubs = city_hubs
+    app.state.providers = providers
+    app.state.agent_patcher = agent_patcher
+    app.state.gathering_service = GatheringService(
+        encryptor=encryptor,
+        city_hubs=city_hubs,
+        providers=providers,
+        event_bus=event_bus,
+        agent_patcher=agent_patcher,
+    )
 
     @app.middleware("http")
     async def attach_request_id(request: Request, call_next):  # type: ignore[no-untyped-def]
@@ -62,6 +94,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
 
     app.include_router(health_router)
+    app.include_router(demo_router)
+    app.include_router(cities_router)
+    app.include_router(gatherings_router)
     return app
 
 

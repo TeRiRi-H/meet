@@ -132,7 +132,7 @@
 
 ### TASK-008：实现 V1 核心聚会服务与 REST API（含 Demo 剧场与手动拉店补全）
 
-- 状态：[ ]
+- 状态：[x]
 - 模块 / 包：`backend/app/services/gathering.py`、`backend/app/api/{demo,cities,gatherings}.py`、`backend/app/schemas/`
 - 目标路径或符号：`GET/POST /api/v1/demo/dinner*`、`GET /api/v1/cities/{city}/hubs`、`POST/GET /api/v1/gatherings*`、`POST .../chat`、`POST .../recompute`、`POST .../restaurants`、`POST .../confirm`、`GET /api/v1/g/{share_code}/calendar.ics`
 - 追溯至：REQ-002、REQ-003、REQ-005、REQ-006、REQ-007、REQ-008、REQ-009、NFR-004、DES-002、DES-005、DES-006、DES-009、PLAN-003
