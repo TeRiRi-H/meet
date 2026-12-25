@@ -57,7 +57,11 @@ def test_sensitive_logging_redaction() -> None:
         level=logging.INFO,
         pathname=__file__,
         lineno=1,
-        msg="Header Bearer secret_tok_999 coord=116.40412,39.91523",
+        msg=(
+            "Header Bearer secret_tok_999 coord=116.40412,39.91523 "
+            "url=https://restapi.amap.com/v5/direction/transit/integrated"
+            "?origin=121.475100%2C31.232800&key=demo_amap_key_123"
+        ),
         args=(),
         exc_info=None,
     )
@@ -73,6 +77,8 @@ def test_sensitive_logging_redaction() -> None:
     parsed = json.loads(formatted)
 
     assert "secret_tok_999" not in formatted
+    assert "demo_amap_key_123" not in formatted
+    assert "121.475100%2C31.232800" not in formatted
     assert "116.40412,39.91523" not in formatted
     assert "国贸站" not in formatted
     assert "想省点钱" not in formatted

@@ -455,22 +455,74 @@ class AmapProvider:
         target_id = dest_id or grid_bucket(dest.lng, dest.lat, 4)
         key = route_cache_key(origin.lng, origin.lat, target_id, mode, depart_at)
         cached = await self._cache.get("route", key)
-        if cached is not None:
+        if cached is not None and cached.get("duration_min") is not None:
             self.quota.record_cache_hit()
             return RouteResult.model_validate(cached)
+
+        dist_km = haversine_km(origin, dest)
 
         async def fetch() -> dict[str, Any]:
             origin_str = f"{origin.lng:.6f},{origin.lat:.6f}"
             dest_str = f"{dest.lng:.6f},{dest.lat:.6f}"
             parsed = await self._fetch_route_by_mode(
-                origin_str, dest_str, city_code, mode, depart_at
+                origin_str, dest_str, city_code, mode, depart_at, dist_km=dist_km
             )
             payload = parsed.model_dump()
-            await self._cache.set("route", key, payload, ROUTE_CACHE_TTL_SECONDS)
+            if parsed.duration_min is not None:
+                await self._cache.set("route", key, payload, ROUTE_CACHE_TTL_SECONDS)
             return payload
 
         result = await self._singleflight.do(key, fetch)
         return RouteResult.model_validate(result)
+
+    async def _fetch_walking_route(
+        self,
+        origin: str,
+        dest: str,
+        result_mode: TravelMode,
+        dist_km: float,
+    ) -> RouteResult:
+        if dist_km <= 0.05:
+            return RouteResult(
+                duration_min=1,
+                walk_distance_m=max(10, int(dist_km * 1000)),
+                mode=result_mode,
+                source="amap",
+                summary="步行直达",
+            )
+        data = await self._request_json(
+            "/v5/direction/walking",
+            {"origin": origin, "destination": dest, "show_fields": "cost"},
+            "route",
+        )
+        paths = (data.get("route") or {}).get("paths") or []
+        if not paths:
+            if dist_km <= 0.5:
+                return RouteResult(
+                    duration_min=max(1, math.ceil(dist_km / 0.075)),
+                    walk_distance_m=max(10, int(dist_km * 1000)),
+                    mode=result_mode,
+                    source="amap",
+                    summary="步行直达",
+                )
+            return RouteResult(duration_min=None, mode=result_mode, source="amap")
+        best = paths[0]
+        cost = best.get("cost") if isinstance(best.get("cost"), dict) else {}
+        dur_raw = cost.get("duration") or best.get("duration")
+        duration_min = (
+            max(1, math.ceil(int(float(dur_raw)) / 60))
+            if dur_raw is not None and str(dur_raw).strip() != ""
+            else None
+        )
+        dist_m = int(float(best["distance"])) if best.get("distance") else None
+        return RouteResult(
+            duration_min=duration_min,
+            walk_distance_m=dist_m,
+            transit_cost_yuan=0.0 if result_mode == TravelMode.TRANSIT else None,
+            mode=result_mode,
+            source="amap",
+            summary="步行直达",
+        )
 
     async def _fetch_route_by_mode(
         self,
@@ -479,8 +531,15 @@ class AmapProvider:
         city_code: str,
         mode: TravelMode,
         depart_at: datetime,
+        *,
+        dist_km: float = 999.0,
     ) -> RouteResult:
+        if mode == TravelMode.WALKING:
+            return await self._fetch_walking_route(origin, dest, TravelMode.WALKING, dist_km)
+
         if mode == TravelMode.TRANSIT:
+            if dist_km <= 0.8:
+                return await self._fetch_walking_route(origin, dest, TravelMode.TRANSIT, dist_km)
             data = await self._request_json(
                 "/v5/direction/transit/integrated",
                 {
@@ -497,11 +556,19 @@ class AmapProvider:
             )
             transits = (data.get("route") or {}).get("transits") or []
             if not transits:
+                if dist_km <= 3.0:
+                    return await self._fetch_walking_route(
+                        origin, dest, TravelMode.TRANSIT, dist_km
+                    )
                 return RouteResult(duration_min=None, mode=mode, source="amap")
             best = transits[0]
             cost = best.get("cost") if isinstance(best.get("cost"), dict) else {}
             dur_raw = cost.get("duration") or best.get("duration")
-            duration_min = math.ceil(int(float(dur_raw)) / 60) if dur_raw else None
+            duration_min = (
+                max(1, math.ceil(int(float(dur_raw)) / 60))
+                if dur_raw is not None and str(dur_raw).strip() != ""
+                else None
+            )
             walk_m = int(float(best["walking_distance"])) if best.get("walking_distance") else None
             fare = _parse_optional_float(cost.get("transit_fee"))
             return RouteResult(
@@ -514,7 +581,6 @@ class AmapProvider:
 
         path_map = {
             TravelMode.DRIVING: "/v5/direction/driving",
-            TravelMode.WALKING: "/v5/direction/walking",
             TravelMode.BICYCLING: "/v5/direction/bicycling",
         }
         data = await self._request_json(
@@ -528,13 +594,15 @@ class AmapProvider:
         best = paths[0]
         cost = best.get("cost") if isinstance(best.get("cost"), dict) else {}
         dur_raw = cost.get("duration") or best.get("duration")
-        duration_min = math.ceil(int(float(dur_raw)) / 60) if dur_raw else None
-        dist_m = int(float(best["distance"])) if best.get("distance") else None
-        walk_m = dist_m if mode == TravelMode.WALKING else None
+        duration_min = (
+            max(1, math.ceil(int(float(dur_raw)) / 60))
+            if dur_raw is not None and str(dur_raw).strip() != ""
+            else None
+        )
         fare = _parse_optional_float(cost.get("taxi_cost")) if mode == TravelMode.DRIVING else None
         return RouteResult(
             duration_min=duration_min,
-            walk_distance_m=walk_m,
+            walk_distance_m=None,
             transit_cost_yuan=fare,
             mode=mode,
             source="amap",

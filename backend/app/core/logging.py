@@ -15,7 +15,12 @@ _SENSITIVE_KEY_RE = re.compile(
     re.IGNORECASE,
 )
 _BEARER_RE = re.compile(r"Bearer\s+[A-Za-z0-9\-._~+/]+=*", re.IGNORECASE)
-_COORD_PAIR_RE = re.compile(r"\b1[0-3]\d\.\d{4,}\s*,\s*[1-5]\d\.\d{4,}\b")
+_QUERY_SECRET_RE = re.compile(
+    r"([?&](?:key|api_key|token|secret)=)[^&\s\"']+", re.IGNORECASE
+)
+_COORD_PAIR_RE = re.compile(
+    r"\b1[0-3]\d\.\d{4,}(?:\s*,\s*|%2C)[1-5]\d\.\d{4,}\b", re.IGNORECASE
+)
 
 _STANDARD_RECORD_ATTRS = frozenset(logging.LogRecord("", 0, "", 0, "", (), None).__dict__.keys())
 
@@ -31,6 +36,7 @@ def _sanitize_value(key: str | None, value: Any) -> Any:
         return tuple(_sanitize_value(key, item) for item in value)
     if isinstance(value, str):
         masked = _BEARER_RE.sub(f"Bearer {REDACTED}", value)
+        masked = _QUERY_SECRET_RE.sub(rf"\1{REDACTED}", masked)
         return _COORD_PAIR_RE.sub(REDACTED, masked)
     return value
 
@@ -80,6 +86,9 @@ def configure_logging(level: str = "INFO") -> None:
     handler.setFormatter(JsonFormatter())
     handler.addFilter(SensitiveDataFilter())
     root.handlers = [handler]
+    # Suppress httpx/httpcore INFO request logs that include raw query strings.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    logging.getLogger("httpcore").setLevel(logging.WARNING)
 
 
 def get_logger(name: str) -> logging.Logger:

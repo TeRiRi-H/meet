@@ -173,3 +173,90 @@ def test_select_search_centers() -> None:
         max_centers=3,
     )
     assert 1 <= len(centers) <= 3
+
+
+async def test_amap_transit_short_distance_falls_back_to_walking() -> None:
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    from app.models import Base
+    from app.providers.cache import LayeredCacheStore, route_cache_key
+
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    cache = LayeredCacheStore(async_sessionmaker(engine, expire_on_commit=False))
+
+    paths_called: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        paths_called.append(request.url.path)
+        if request.url.path == "/v5/direction/transit/integrated":
+            # Simulate AMap returning empty transits when origin/destination are close or awkward.
+            return httpx.Response(200, json={"status": "1", "route": {"transits": []}})
+        if request.url.path == "/v5/direction/walking":
+            return httpx.Response(
+                200,
+                json={
+                    "status": "1",
+                    "route": {
+                        "paths": [
+                            {
+                                "distance": "320",
+                                "cost": {"duration": "260"},
+                            }
+                        ]
+                    },
+                },
+            )
+        return httpx.Response(404)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        provider = AmapProvider(
+            "fake_key",
+            cache=cache,
+            client=client,
+            limiter=AsyncTokenBucket(rate_per_sec=100, capacity=100),
+        )
+        depart = datetime(2026, 12, 25, 18, 10, tzinfo=CST)
+
+        # Case 1: < 0.8 km transit skips transit endpoint and goes straight to walking.
+        r_near = await provider.estimate_route(
+            Coord(lng=121.4751, lat=31.2328),
+            Coord(lng=121.4760, lat=31.2335),
+            "021",
+            TravelMode.TRANSIT,
+            depart,
+            dest_id="SH_NEAR",
+        )
+        assert r_near.duration_min == 5
+        assert r_near.walk_distance_m == 320
+        assert r_near.summary == "步行直达"
+        assert paths_called == ["/v5/direction/walking"]
+
+        # Case 2: ~1.5 km transit returns empty transits -> falls back to walking.
+        paths_called.clear()
+        r_mid = await provider.estimate_route(
+            Coord(lng=121.4751, lat=31.2328),
+            Coord(lng=121.4900, lat=31.2328),
+            "021",
+            TravelMode.TRANSIT,
+            depart,
+            dest_id="SH_MID",
+        )
+        assert r_mid.duration_min == 5
+        assert r_mid.summary == "步行直达"
+        assert paths_called == ["/v5/direction/transit/integrated", "/v5/direction/walking"]
+
+        # Case 3: > 3 km empty transit returns duration_min=None and must NOT be cached.
+        far_origin = Coord(lng=121.4000, lat=31.2000)
+        far_dest = Coord(lng=121.5000, lat=31.2500)
+        r_far = await provider.estimate_route(
+            far_origin, far_dest, "021", TravelMode.TRANSIT, depart, dest_id="SH_FAR"
+        )
+        assert r_far.duration_min is None
+        far_key = route_cache_key(
+            far_origin.lng, far_origin.lat, "SH_FAR", TravelMode.TRANSIT, depart
+        )
+        assert await cache.get("route", far_key) is None
+
+    await engine.dispose()
