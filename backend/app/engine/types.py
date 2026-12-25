@@ -52,7 +52,7 @@ class MemberInput(BaseModel):
     dietary_restrictions: list[str] = Field(default_factory=list)
     dietary_level: ConstraintLevel = ConstraintLevel.MUST
     preferred_cuisines: list[str] = Field(default_factory=list)
-    max_commute_min: int | None = Field(default=None, ge=5, le=300)
+    max_commute_min: int | None = Field(default=None, ge=1, le=300)
     status: ParticipantStatus = ParticipantStatus.ACTIVE
 
 

@@ -32,6 +32,14 @@ interface Props {
   inviteToken: string;
 }
 
+function parseOptionalPositiveInt(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const num = Number(trimmed);
+  if (!Number.isFinite(num) || num <= 0) return null;
+  return Math.round(num);
+}
+
 export default function CollabRoomClient({ shareCode, inviteToken }: Props) {
   const [pub, setPub] = useState<PublicGatheringSummary | null>(null);
   const [view, setView] = useState<GatheringView | null>(null);
@@ -139,15 +147,15 @@ export default function CollabRoomClient({ shareCode, inviteToken }: Props) {
         hub_id: hubId,
         earliest_departure_at: toIsoWithCST(departTime),
         travel_mode: mode,
-        budget_max: budgetMax ? Number(budgetMax) : null,
-        budget_level: budgetMax ? "must" : "any",
+        budget_max: parseOptionalPositiveInt(budgetMax),
+        budget_level: parseOptionalPositiveInt(budgetMax) !== null ? "must" : "any",
         dietary_tags: dietaryText.split(/[\s,，]+/).filter(Boolean),
         dietary_level: "must",
         preferred_cuisines: preferredCuisine
           .split(/[\s,，、]+/)
           .map((s) => s.trim())
           .filter(Boolean),
-        max_commute_min: maxCommuteMin ? Number(maxCommuteMin) : null,
+        max_commute_min: parseOptionalPositiveInt(maxCommuteMin),
         private_note: privateNote.trim() || null,
       });
       if (joined.participant_token) {
@@ -290,6 +298,7 @@ export default function CollabRoomClient({ shareCode, inviteToken }: Props) {
               <input
                 type="number"
                 min={1}
+                max={100000}
                 value={budgetMax}
                 onChange={(e) => setBudgetMax(e.target.value)}
                 placeholder="不限"
@@ -320,8 +329,8 @@ export default function CollabRoomClient({ shareCode, inviteToken }: Props) {
               通勤预期时间上限（分钟，可选）
               <input
                 type="number"
-                min={5}
-                max={180}
+                min={1}
+                max={300}
                 value={maxCommuteMin}
                 onChange={(e) => setMaxCommuteMin(e.target.value)}
                 placeholder="如：35"

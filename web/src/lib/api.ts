@@ -77,6 +77,16 @@ async function request<T>(
       if (data?.error?.message) {
         code = data.error.code || code;
         message = data.error.message;
+      } else if (Array.isArray(data?.detail) && data.detail.length > 0) {
+        const items = data.detail
+          .map((d: { msg?: string }) => (typeof d?.msg === "string" ? d.msg : ""))
+          .filter(Boolean);
+        if (items.length > 0) {
+          code = "validation_error";
+          message = items.slice(0, 2).join("；");
+        }
+      } else if (typeof data?.detail === "string" && data.detail.trim()) {
+        message = data.detail.trim();
       }
     } catch {
       // Fallback to status text.

@@ -127,12 +127,12 @@ class JoinParticipantRequest(BaseModel):
     hub_id: str | None = None
     earliest_departure_at: datetime | None = None
     travel_mode: TravelMode = TravelMode.TRANSIT
-    budget_max: int | None = Field(default=None, ge=1, le=10000)
+    budget_max: int | None = Field(default=None, ge=1, le=100000)
     budget_level: ConstraintLevel = ConstraintLevel.ANY
     dietary_tags: list[str] = Field(default_factory=list)
     dietary_level: ConstraintLevel = ConstraintLevel.MUST
     preferred_cuisines: list[str] = Field(default_factory=list)
-    max_commute_min: int | None = Field(default=None, ge=5, le=300)
+    max_commute_min: int | None = Field(default=None, ge=1, le=300)
     private_note: str | None = Field(default=None, max_length=300)
 
 
@@ -147,12 +147,12 @@ class UpdateMeRequest(BaseModel):
     earliest_departure_at: datetime | None = None
     late_by_minutes: int | None = Field(default=None, ge=1, le=240)
     travel_mode: TravelMode | None = None
-    budget_max: int | None = Field(default=None, ge=1, le=10000)
+    budget_max: int | None = Field(default=None, ge=1, le=100000)
     budget_level: ConstraintLevel | None = None
     dietary_tags: list[str] | None = None
     dietary_level: ConstraintLevel | None = None
     preferred_cuisines: list[str] | None = None
-    max_commute_min: int | None = Field(default=None, ge=5, le=300)
+    max_commute_min: int | None = Field(default=None, ge=1, le=300)
     clear_max_commute: bool = False
     private_note: str | None = Field(default=None, max_length=300)
     status: Literal["ready", "withdrawn"] | None = None

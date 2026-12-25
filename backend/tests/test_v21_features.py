@@ -484,3 +484,50 @@ async def test_file_sqlite_provider_cache_write_no_lock(tmp_path) -> None:
             route_rows = list((await session.execute(select(RouteCache))).scalars())
             assert len(poi_rows) > 0
             assert len(route_rows) > 0
+
+
+async def test_validation_error_chinese_format_and_relaxed_ranges() -> None:
+    app = await _make_test_app()
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            bad = await client.post(
+                "/api/v1/gatherings",
+                json={
+                    "title": "校验测试",
+                    "mode": "solo",
+                    "city": "shanghai",
+                    "participants": [
+                        {
+                            "display_name": "我",
+                            "role": "host",
+                            "origin": {"label": "人民广场站", "lng": 121.4751, "lat": 31.2328},
+                            "max_commute_min": 999,
+                        }
+                    ],
+                },
+            )
+            assert bad.status_code == 422
+            body = bad.json()
+            assert body["error"]["code"] == "validation_error"
+            assert "预期通勤时间" in body["error"]["message"]
+            assert "300" in body["error"]["message"]
+
+            ok = await client.post(
+                "/api/v1/gatherings",
+                json={
+                    "title": "放宽范围测试",
+                    "mode": "solo",
+                    "city": "shanghai",
+                    "participants": [
+                        {
+                            "display_name": "我",
+                            "role": "host",
+                            "origin": {"label": "人民广场站", "lng": 121.4751, "lat": 31.2328},
+                            "max_commute_min": 3,
+                            "budget_max": 20000,
+                        }
+                    ],
+                },
+            )
+            assert ok.status_code == 200

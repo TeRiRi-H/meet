@@ -64,6 +64,14 @@ const CITY_DEFAULTS: Record<
 
 const QUICK_CUISINES = ["家常菜", "火锅", "江浙菜", "川菜", "日料", "粤菜"];
 
+function parseOptionalPositiveInt(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const num = Number(trimmed);
+  if (!Number.isFinite(num) || num <= 0) return null;
+  return Math.round(num);
+}
+
 function createDefaultMembers(city: string): DraftMember[] {
   const presets = CITY_DEFAULTS[city] || CITY_DEFAULTS.beijing;
   return [
@@ -249,15 +257,15 @@ export function QuickPlanner() {
           },
           earliest_departure_at: m.departure_time ? toIsoWithCST(m.departure_time) : null,
           travel_mode: m.travel_mode,
-          budget_max: m.budget_max ? Number(m.budget_max) : null,
-          budget_level: m.budget_max ? "must" : "any",
+          budget_max: parseOptionalPositiveInt(m.budget_max),
+          budget_level: parseOptionalPositiveInt(m.budget_max) !== null ? "must" : "any",
           dietary_tags: m.dietary_text.split(/[\s,，]+/).filter(Boolean),
           dietary_level: "must",
           preferred_cuisines: m.preferred_cuisine
             .split(/[\s,，、]+/)
             .map((s) => s.trim())
             .filter(Boolean),
-          max_commute_min: m.max_commute_min ? Number(m.max_commute_min) : null,
+          max_commute_min: parseOptionalPositiveInt(m.max_commute_min),
         })),
       });
       if (created.host_secret) {
@@ -473,6 +481,7 @@ export function QuickPlanner() {
                   <input
                     type="number"
                     min={1}
+                    max={100000}
                     value={m.budget_max}
                     onChange={(e) => updateMember(idx, { budget_max: e.target.value })}
                     placeholder="预算上限（元）"
@@ -493,8 +502,8 @@ export function QuickPlanner() {
                   </select>
                   <input
                     type="number"
-                    min={5}
-                    max={180}
+                    min={1}
+                    max={300}
                     value={m.max_commute_min}
                     onChange={(e) => updateMember(idx, { max_commute_min: e.target.value })}
                     placeholder="预期通勤(分钟)"

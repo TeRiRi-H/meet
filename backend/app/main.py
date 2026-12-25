@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from app.agent.llm_client import OpenAICompatibleClient
@@ -134,6 +135,70 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return JSONResponse(
             status_code=exc.status_code,
             content={"error": {"code": exc.code, "message": exc.message, "details": exc.details}},
+        )
+
+    @app.exception_handler(RequestValidationError)
+    async def handle_validation_error(
+        request: Request, exc: RequestValidationError
+    ) -> JSONResponse:
+        field_labels = {
+            "budget_max": "人均预算",
+            "max_commute_min": "预期通勤时间",
+            "origin": "出发地",
+            "origin_label": "出发地名称",
+            "origin_lng": "出发地位置",
+            "origin_lat": "出发地位置",
+            "target_time": "开饭时间",
+            "earliest_departure_at": "最早出发时间",
+            "display_name": "成员昵称",
+            "travel_mode": "出行方式",
+            "participants": "参与成员",
+        }
+        messages: list[str] = []
+        fields: list[str] = []
+        log_entries: list[dict[str, str]] = []
+        for err in exc.errors():
+            loc_parts = [str(p) for p in err.get("loc", ()) if p != "body"]
+            raw_field = next(
+                (p for p in reversed(loc_parts) if p in field_labels),
+                loc_parts[-1] if loc_parts else "参数",
+            )
+            label = field_labels.get(raw_field, raw_field)
+            err_type = str(err.get("type", "invalid"))
+            ctx = err.get("ctx") or {}
+            if err_type == "greater_than_equal" and "ge" in ctx:
+                tip = f"{label}需不小于 {ctx['ge']}"
+            elif err_type == "less_than_equal" and "le" in ctx:
+                tip = f"{label}需不大于 {ctx['le']}"
+            elif "int" in err_type:
+                tip = f"{label}请填写整数"
+            elif "datetime" in err_type:
+                tip = f"{label}格式不正确"
+            elif err_type == "string_too_short":
+                tip = f"{label}不能为空"
+            elif err_type == "missing":
+                tip = f"缺少必填项：{label}"
+            else:
+                tip = f"{label}填写有误"
+            if tip not in messages:
+                messages.append(tip)
+            fields.append(".".join(loc_parts))
+            log_entries.append({"loc": ".".join(loc_parts), "type": err_type})
+
+        logger.warning(
+            "request_validation_failed",
+            extra={"path": request.url.path, "errors": log_entries},
+        )
+        summary = "；".join(messages[:3]) or "请求参数有误，请检查填写内容"
+        return JSONResponse(
+            status_code=422,
+            content={
+                "error": {
+                    "code": "validation_error",
+                    "message": summary,
+                    "details": {"fields": fields},
+                }
+            },
         )
 
     app.include_router(health_router)

@@ -24,12 +24,12 @@ class CreateParticipantInput(BaseModel):
     origin: OriginInput
     earliest_departure_at: datetime | None = None
     travel_mode: TravelMode = TravelMode.TRANSIT
-    budget_max: int | None = Field(default=None, ge=1, le=10000)
+    budget_max: int | None = Field(default=None, ge=1, le=100000)
     budget_level: ConstraintLevel = ConstraintLevel.ANY
     dietary_tags: list[str] = Field(default_factory=list)
     dietary_level: ConstraintLevel = ConstraintLevel.MUST
     preferred_cuisines: list[str] = Field(default_factory=list)
-    max_commute_min: int | None = Field(default=None, ge=5, le=300)
+    max_commute_min: int | None = Field(default=None, ge=1, le=300)
     private_note: str | None = Field(default=None, max_length=300)
 
 

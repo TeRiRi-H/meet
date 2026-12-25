@@ -21,13 +21,19 @@ async def search_city_hubs(
 ) -> dict[str, object]:
     registry: CityHubRegistry = request.app.state.city_hubs
     local_results = registry.search_hubs(city, q, limit=limit)
-    if local_results or registry.resolve_city(city) is not None or not q.strip():
+    if local_results or len(q.strip()) < 2:
         return {
             "source": "static_local",
             "hubs": [hub.model_dump() for hub in local_results],
         }
     providers: ProviderBundle = request.app.state.providers
-    remote_results = await providers.location.search_hubs(city, q)
+    try:
+        remote_results = await providers.location.search_hubs(city, q)
+    except Exception:
+        return {
+            "source": "static_local",
+            "hubs": [],
+        }
     return {
         "source": providers.mode,
         "hubs": [hub.model_dump() for hub in remote_results[:limit]],

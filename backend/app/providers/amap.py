@@ -237,6 +237,21 @@ def _parse_poi(raw: dict[str, Any]) -> ExternalRestaurant | None:
     )
 
 
+_CITY_REGION_MAP = {
+    "beijing": "010",
+    "北京": "010",
+    "北京市": "010",
+    "shanghai": "021",
+    "上海": "021",
+    "上海市": "021",
+}
+
+
+def _normalize_region(city: str) -> str:
+    clean = city.strip().lower()
+    return _CITY_REGION_MAP.get(clean, city.strip())
+
+
 class AmapProvider:
     """Single primary map provider wrapping AMap v5 (POI/direction) and v3 (weather)."""
 
@@ -327,7 +342,12 @@ class AmapProvider:
         async def fetch() -> dict[str, Any]:
             data = await self._request_json(
                 "/v5/place/text",
-                {"keywords": query, "region": city, "city_limit": "true", "page_size": 10},
+                {
+                    "keywords": query,
+                    "region": _normalize_region(city),
+                    "city_limit": "true",
+                    "page_size": 10,
+                },
                 "poi",
             )
             hubs: list[dict[str, Any]] = []
@@ -422,7 +442,7 @@ class AmapProvider:
                 "/v5/place/text",
                 {
                     "keywords": clean,
-                    "region": city,
+                    "region": _normalize_region(city),
                     "city_limit": "true",
                     "types": "050000",
                     "page_size": 5,
