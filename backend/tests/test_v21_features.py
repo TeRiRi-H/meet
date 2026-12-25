@@ -531,3 +531,44 @@ async def test_validation_error_chinese_format_and_relaxed_ranges() -> None:
                 },
             )
             assert ok.status_code == 200
+
+
+async def test_china_cities_catalog_and_custom_city_meta_resolution() -> None:
+    registry = CityHubRegistry()
+    assert registry.resolve_city_meta("杭州") == ("0571", "330100")
+    assert registry.resolve_city_meta("hangzhou") == ("0571", "330100")
+
+    app = await _make_test_app()
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            res = (await client.get("/api/v1/cities")).json()
+            cities = res["cities"]
+            assert len(cities) >= 30
+            names = {c["city_name"] for c in cities}
+            assert {"北京", "上海", "杭州", "深圳", "成都"}.issubset(names)
+
+            # Arbitrary custom city outside catalog works with origin city_code/adcode.
+            created = await client.post(
+                "/api/v1/gatherings",
+                json={
+                    "title": "大理碰面",
+                    "mode": "solo",
+                    "city": "大理",
+                    "participants": [
+                        {
+                            "display_name": "我",
+                            "role": "host",
+                            "origin": {
+                                "label": "大理古城",
+                                "lng": 100.1636,
+                                "lat": 25.6942,
+                                "city_code": "0872",
+                                "adcode": "532901",
+                            },
+                        }
+                    ],
+                },
+            )
+            assert created.status_code == 200
+            assert created.json()["city"] == "大理"

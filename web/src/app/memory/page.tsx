@@ -5,9 +5,13 @@ import { Check, KeyRound, ShieldCheck, Trash2 } from "lucide-react";
 import { HubPicker } from "@/components/HubPicker";
 import { api, clearStoredToken, setStoredToken } from "@/lib/api";
 import { TRAVEL_MODE_LABEL } from "@/lib/format";
-import type { TravelMode } from "@/lib/types";
+import type { CityInfo, TravelMode } from "@/lib/types";
 
 export default function MemoryPage() {
+  const [cities, setCities] = useState<CityInfo[]>([
+    { city: "beijing", city_name: "北京", city_code: "010", adcode: "110000" },
+    { city: "shanghai", city_name: "上海", city_code: "021", adcode: "310000" },
+  ]);
   const [optIn, setOptIn] = useState(false);
   const [city, setCity] = useState("beijing");
   const [originLabel, setOriginLabel] = useState("");
@@ -27,6 +31,13 @@ export default function MemoryPage() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    api
+      .listCities()
+      .then((res) => {
+        if (res.cities.length) setCities(res.cities);
+      })
+      .catch(() => {});
+
     api
       .getMemoryProfile()
       .then((res) => {
@@ -172,8 +183,11 @@ export default function MemoryPage() {
                 onChange={(e) => setCity(e.target.value)}
                 className="mt-1 w-full rounded-xl border border-line bg-white px-3 py-2 text-sm text-ink"
               >
-                <option value="beijing">北京</option>
-                <option value="shanghai">上海</option>
+                {cities.map((c) => (
+                  <option key={c.city} value={c.city}>
+                    {c.city_name}
+                  </option>
+                ))}
               </select>
             </label>
             <div>

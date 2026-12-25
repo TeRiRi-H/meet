@@ -16,6 +16,8 @@ class OriginInput(BaseModel):
     lng: float = Field(ge=-180.0, le=180.0)
     lat: float = Field(ge=-90.0, le=90.0)
     hub_id: str | None = None
+    city_code: str | None = Field(default=None, max_length=16)
+    adcode: str | None = Field(default=None, max_length=16)
 
 
 class CreateParticipantInput(BaseModel):

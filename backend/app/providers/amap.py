@@ -20,7 +20,7 @@ from app.providers.cache import (
     route_cache_key,
     weather_cache_key,
 )
-from app.providers.city_hubs import CityHub, Coord
+from app.providers.city_hubs import CityHub, Coord, lookup_catalog_city
 from app.providers.limiter import AsyncTokenBucket, QuotaTracker, SingleflightGroup
 from app.providers.mock import haversine_km
 
@@ -237,19 +237,14 @@ def _parse_poi(raw: dict[str, Any]) -> ExternalRestaurant | None:
     )
 
 
-_CITY_REGION_MAP = {
-    "beijing": "010",
-    "北京": "010",
-    "北京市": "010",
-    "shanghai": "021",
-    "上海": "021",
-    "上海市": "021",
-}
-
-
 def _normalize_region(city: str) -> str:
-    clean = city.strip().lower()
-    return _CITY_REGION_MAP.get(clean, city.strip())
+    clean = city.strip()
+    if not clean:
+        return "010"
+    entry = lookup_catalog_city(clean)
+    if entry is not None:
+        return str(entry["city_code"])
+    return clean
 
 
 class AmapProvider:

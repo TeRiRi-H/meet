@@ -217,10 +217,23 @@ class GatheringService:
         self._agent = agent_patcher
         self._verifier = fact_verifier or FactVerifier()
 
-    def _resolve_city_meta(self, city: str) -> tuple[str, str]:
-        ds = self._city_hubs.resolve_city(city)
-        if ds is not None:
-            return ds.city_code, ds.adcode
+    def _resolve_city_meta(
+        self,
+        city: str,
+        participants: list[Participant] | None = None,
+    ) -> tuple[str, str]:
+        meta = self._city_hubs.resolve_city_meta(city)
+        if meta is not None:
+            return meta
+        if participants:
+            for p in participants:
+                origin = _decrypt_origin(self._encryptor, p)
+                if not origin:
+                    continue
+                cc = str(origin.get("city_code") or "").strip()
+                ac = str(origin.get("adcode") or "").strip()
+                if cc or ac:
+                    return cc or "010", ac or "110000"
         return "010", "110000"
 
     async def bump_revision(
@@ -351,7 +364,7 @@ class GatheringService:
         participants: list[Participant],
         restaurants: list[CandidateRestaurant],
     ) -> None:
-        city_code, _ = self._resolve_city_meta(gathering.city)
+        city_code, _ = self._resolve_city_meta(gathering.city, participants)
         active = [p for p in participants if p.status != "withdrawn"]
         existing_rows = (
             await session.execute(

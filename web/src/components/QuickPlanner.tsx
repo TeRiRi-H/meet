@@ -40,12 +40,25 @@ interface DraftMember {
   origin_lng: number | null;
   origin_lat: number | null;
   hub_id?: string;
+  city_code?: string;
+  adcode?: string;
   preferred_cuisine: string;
   budget_max: string;
   travel_mode: TravelMode;
   max_commute_min: string;
   departure_time: string;
   dietary_text: string;
+}
+
+function getNextFriendName(members: DraftMember[]): string {
+  const used = new Set(members.map((m) => m.display_name.trim()));
+  for (let i = 0; i < 26; i += 1) {
+    const candidate = `朋友 ${String.fromCharCode(65 + i)}`;
+    if (!used.has(candidate)) return candidate;
+  }
+  let idx = 1;
+  while (used.has(`朋友 ${idx}`)) idx += 1;
+  return `朋友 ${idx}`;
 }
 
 const CITY_DEFAULTS: Record<
@@ -110,10 +123,12 @@ function createDefaultMembers(city: string): DraftMember[] {
 
 export function QuickPlanner() {
   const [cities, setCities] = useState<CityInfo[]>([
-    { city: "beijing", city_name: "北京", city_code: "010", adcode: "110000" },
-    { city: "shanghai", city_name: "上海", city_code: "021", adcode: "310000" },
+    { city: "beijing", city_name: "北京", city_code: "010", adcode: "110000", has_local_hubs: true, is_popular: true },
+    { city: "shanghai", city_name: "上海", city_code: "021", adcode: "310000", has_local_hubs: true, is_popular: true },
   ]);
   const [city, setCity] = useState("beijing");
+  const [cityQuery, setCityQuery] = useState("");
+  const [cityDropdownOpen, setCityDropdownOpen] = useState(false);
   const [members, setMembers] = useState<DraftMember[]>(() => createDefaultMembers("beijing"));
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [targetTime, setTargetTime] = useState("");
@@ -170,31 +185,76 @@ export function QuickPlanner() {
   }, []);
 
   const handleCityChange = (nextCity: string) => {
-    if (nextCity === city) return;
-    setCity(nextCity);
-    const presets = CITY_DEFAULTS[nextCity] || CITY_DEFAULTS.beijing;
+    const clean = nextCity.trim();
+    if (!clean) return;
+    setCityQuery("");
+    setCityDropdownOpen(false);
+    if (clean === city) return;
+    setCity(clean);
+    const presets = CITY_DEFAULTS[clean];
     setMembers((prev) =>
-      prev.map((m, idx) => ({
-        ...m,
-        origin_label: presets[idx]?.label || "",
-        origin_lng: presets[idx]?.lng ?? null,
-        origin_lat: presets[idx]?.lat ?? null,
-        hub_id: presets[idx]?.hub_id,
-      })),
+      prev.map((m, idx) =>
+        presets?.[idx]
+          ? {
+              ...m,
+              origin_label: presets[idx].label,
+              origin_lng: presets[idx].lng,
+              origin_lat: presets[idx].lat,
+              hub_id: presets[idx].hub_id,
+              city_code: undefined,
+              adcode: undefined,
+            }
+          : {
+              ...m,
+              origin_label: "",
+              origin_lng: null,
+              origin_lat: null,
+              hub_id: undefined,
+              city_code: undefined,
+              adcode: undefined,
+            },
+      ),
     );
   };
+
+  const selectedCityInfo = useMemo(
+    () =>
+      cities.find((c) => c.city === city || c.city_name === city) || {
+        city,
+        city_name: city,
+        city_code: "",
+        adcode: "",
+        has_local_hubs: false,
+      },
+    [cities, city],
+  );
+
+  const popularCities = useMemo(() => {
+    const pop = cities.filter((c) => c.is_popular);
+    return pop.length > 0 ? pop.slice(0, 10) : cities.slice(0, 10);
+  }, [cities]);
+
+  const filteredCities = useMemo(() => {
+    const q = cityQuery.trim().toLowerCase();
+    if (!q) return cities;
+    return cities.filter(
+      (c) =>
+        c.city_name.toLowerCase().includes(q) ||
+        c.city.toLowerCase().includes(q) ||
+        c.city_code.includes(q),
+    );
+  }, [cities, cityQuery]);
 
   const updateMember = (idx: number, patch: Partial<DraftMember>) => {
     setMembers((prev) => prev.map((item, i) => (i === idx ? { ...item, ...patch } : item)));
   };
 
   const addMember = () => {
-    const label = `朋友 ${String.fromCharCode(64 + members.length)}`;
     setMembers((prev) => [
       ...prev,
       {
-        id: `m_${Date.now()}`,
-        display_name: label,
+        id: `m_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        display_name: getNextFriendName(prev),
         role: "member",
         origin_label: "",
         origin_lng: null,
@@ -239,7 +299,7 @@ export function QuickPlanner() {
         ),
       );
       const created = await api.createGathering({
-        title: `${cities.find((c) => c.city === city)?.city_name || ""}${members.length}人碰个面`,
+        title: `${selectedCityInfo.city_name}${members.length}人碰个面`,
         mode: "solo",
         city,
         target_time: targetTime ? toIsoWithCST(targetTime) : null,
@@ -254,6 +314,8 @@ export function QuickPlanner() {
             lng: m.origin_lng as number,
             lat: m.origin_lat as number,
             hub_id: m.hub_id,
+            city_code: m.city_code || selectedCityInfo.city_code || undefined,
+            adcode: m.adcode || selectedCityInfo.adcode || undefined,
           },
           earliest_departure_at: m.departure_time ? toIsoWithCST(m.departure_time) : null,
           travel_mode: m.travel_mode,
@@ -406,27 +468,94 @@ export function QuickPlanner() {
       )}
 
       <form onSubmit={handleSubmit} className="space-y-3">
-        <section className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-line bg-white px-4 py-3 shadow-card">
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-semibold text-muted">所在城市</span>
-            <div className="flex gap-1.5">
-              {cities.map((c) => (
-                <button
-                  key={c.city}
-                  type="button"
-                  onClick={() => handleCityChange(c.city)}
-                  className={`min-h-[34px] rounded-full px-3.5 text-xs font-semibold transition ${
-                    city === c.city
-                      ? "bg-accent text-white"
-                      : "border border-line bg-canvas text-ink hover:border-accent"
-                  }`}
-                >
-                  {c.city_name}
-                </button>
-              ))}
-            </div>
+        <section className="space-y-2.5 rounded-2xl border border-line bg-white px-4 py-3 shadow-card">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-muted">
+              所在城市：<strong className="text-ink">{selectedCityInfo.city_name}</strong>
+              {!selectedCityInfo.has_local_hubs && (
+                <span className="ml-1.5 rounded-full bg-sky-50 px-2 py-0.5 text-[10px] font-medium text-sky-700">
+                  高德实时搜站
+                </span>
+              )}
+            </span>
+            <span className="text-[11px] text-muted">无需填家庭住址 · 支持全国任意城市</span>
           </div>
-          <span className="text-[11px] text-muted">无需填家庭住址 · 仅选地铁站/商圈</span>
+
+          <div className="flex flex-wrap gap-1.5">
+            {popularCities.map((c) => (
+              <button
+                key={c.city}
+                type="button"
+                onClick={() => handleCityChange(c.city)}
+                className={`min-h-[30px] rounded-full px-3 text-xs font-semibold transition ${
+                  city === c.city || city === c.city_name
+                    ? "bg-accent text-white"
+                    : "border border-line bg-canvas text-ink hover:border-accent"
+                }`}
+              >
+                {c.city_name}
+              </button>
+            ))}
+          </div>
+
+          <div className="relative">
+            <input
+              value={cityQuery}
+              onFocus={() => setCityDropdownOpen(true)}
+              onBlur={() => setTimeout(() => setCityDropdownOpen(false), 160)}
+              onChange={(e) => {
+                setCityQuery(e.target.value);
+                setCityDropdownOpen(true);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && cityQuery.trim()) {
+                  e.preventDefault();
+                  const exact = filteredCities[0];
+                  handleCityChange(exact ? exact.city : cityQuery.trim());
+                }
+              }}
+              placeholder="搜索更多城市或直接输入任意城市名（如：苏州、大理、桂林）"
+              className="w-full rounded-xl border border-line bg-canvas px-3 py-2 text-xs text-ink outline-none focus:border-accent"
+            />
+            {cityDropdownOpen && (
+              <div className="absolute left-0 right-0 z-30 mt-1 max-h-56 overflow-y-auto rounded-xl border border-line bg-white p-1.5 shadow-lg">
+                {cityQuery.trim().length >= 2 &&
+                  !filteredCities.some(
+                    (c) => c.city_name === cityQuery.trim() || c.city === cityQuery.trim().toLowerCase(),
+                  ) && (
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => handleCityChange(cityQuery.trim())}
+                      className="mb-1 flex w-full items-center justify-between rounded-lg bg-accent-soft px-3 py-2 text-left text-xs font-semibold text-accent"
+                    >
+                      <span>直接使用「{cityQuery.trim()}」</span>
+                      <span className="text-[11px] font-normal">通过高德实时检索</span>
+                    </button>
+                  )}
+                <div className="grid grid-cols-3 gap-1 sm:grid-cols-5">
+                  {filteredCities.map((c) => (
+                    <button
+                      key={c.city}
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => handleCityChange(c.city)}
+                      className={`rounded-lg px-2 py-1.5 text-center text-xs transition ${
+                        city === c.city
+                          ? "bg-accent font-semibold text-white"
+                          : "text-ink hover:bg-canvas"
+                      }`}
+                    >
+                      {c.city_name}
+                    </button>
+                  ))}
+                </div>
+                {filteredCities.length === 0 && cityQuery.trim().length < 2 && (
+                  <p className="px-3 py-2 text-xs text-muted">输入完整城市名（至少 2 个字）即可使用</p>
+                )}
+              </div>
+            )}
+          </div>
         </section>
 
         <section className="space-y-3">
@@ -445,14 +574,31 @@ export function QuickPlanner() {
                 <div className="min-w-0 flex-1">
                   <HubPicker
                     city={city}
+                    cityName={selectedCityInfo.city_name}
+                    hasLocalHubs={Boolean(selectedCityInfo.has_local_hubs)}
                     valueLabel={m.origin_label}
-                    placeholder="所在地（必填，搜地铁站或商圈）"
+                    placeholder={
+                      selectedCityInfo.has_local_hubs
+                        ? "所在地（必填，搜地铁站或商圈）"
+                        : `输入${selectedCityInfo.city_name}的地铁站、商圈或地标`
+                    }
                     onSelect={(hub) =>
                       updateMember(idx, {
                         origin_label: hub.label,
                         origin_lng: hub.lng,
                         origin_lat: hub.lat,
                         hub_id: hub.hub_id,
+                        city_code: hub.city_code,
+                        adcode: hub.adcode,
+                      })
+                    }
+                    onClear={() =>
+                      updateMember(idx, {
+                        origin_lng: null,
+                        origin_lat: null,
+                        hub_id: undefined,
+                        city_code: undefined,
+                        adcode: undefined,
                       })
                     }
                   />

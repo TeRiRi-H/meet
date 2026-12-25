@@ -153,7 +153,14 @@ export const api = {
     participants: Array<{
       display_name: string;
       role: "host" | "member";
-      origin: { label: string; lng: number; lat: number; hub_id?: string };
+      origin: {
+        label: string;
+        lng: number;
+        lat: number;
+        hub_id?: string;
+        city_code?: string;
+        adcode?: string;
+      };
       earliest_departure_at?: string | null;
       travel_mode: TravelMode;
       budget_max?: number | null;

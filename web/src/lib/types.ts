@@ -9,6 +9,8 @@ export interface CityInfo {
   city_name: string;
   city_code: string;
   adcode: string;
+  has_local_hubs?: boolean;
+  is_popular?: boolean;
 }
 
 export interface CityHub {

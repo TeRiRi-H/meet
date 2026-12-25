@@ -44,12 +44,7 @@ class WeatherAnalysisService:
         session: AsyncSession,
         gathering: Gathering,
     ) -> dict[str, Any]:
-        ds = self._city_hubs.resolve_city(gathering.city)
-        adcode = ds.adcode if ds else "110000"
-        city_code = ds.city_code if ds else "010"
-        target_time: datetime = ensure_tz(gathering.target_time)
-        forecast = await self._providers.weather.get_forecast(adcode, target_time)
-
+        meta = self._city_hubs.resolve_city_meta(gathering.city)
         participants = list(
             (
                 await session.execute(
@@ -57,6 +52,22 @@ class WeatherAnalysisService:
                 )
             ).scalars()
         )
+        if meta is not None:
+            city_code, adcode = meta
+        else:
+            city_code, adcode = "010", "110000"
+            for p in participants:
+                if not p.origin_encrypted:
+                    continue
+                origin = self._encryptor.decrypt_json(p.origin_encrypted)
+                cc = str(origin.get("city_code") or "").strip()
+                ac = str(origin.get("adcode") or "").strip()
+                if cc or ac:
+                    city_code = cc or city_code
+                    adcode = ac or adcode
+                    break
+        target_time: datetime = ensure_tz(gathering.target_time)
+        forecast = await self._providers.weather.get_forecast(adcode, target_time)
         restaurants = list(
             (
                 await session.execute(
