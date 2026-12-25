@@ -37,6 +37,17 @@ class RecoverMemoryRequest(BaseModel):
     recovery_code: str = Field(min_length=8, max_length=32)
 
 
+MEMORY_STALE_DAYS = 90
+
+
+def _staleness_meta(updated_at: datetime | None) -> tuple[int, bool]:
+    if updated_at is None:
+        return 0, False
+    ref = updated_at if updated_at.tzinfo is not None else updated_at.replace(tzinfo=UTC)
+    days = max(0, (datetime.now(UTC) - ref.astimezone(UTC)).days)
+    return days, days >= MEMORY_STALE_DAYS
+
+
 class MemoryService:
     """Zero-login authorized local preference memory with optional recovery code."""
 
@@ -49,7 +60,13 @@ class MemoryService:
         raw_token: str | None,
     ) -> dict[str, Any]:
         if not raw_token:
-            return {"memory_opt_in": False, "has_recovery_code": False, "preferences": None}
+            return {
+                "memory_opt_in": False,
+                "has_recovery_code": False,
+                "preferences": None,
+                "stale_days": 0,
+                "needs_reconfirm": False,
+            }
         profile = (
             await session.execute(
                 select(MemoryProfile).where(
@@ -58,7 +75,46 @@ class MemoryService:
             )
         ).scalar_one_or_none()
         if profile is None or not profile.memory_opt_in:
-            return {"memory_opt_in": False, "has_recovery_code": False, "preferences": None}
+            return {
+                "memory_opt_in": False,
+                "has_recovery_code": False,
+                "preferences": None,
+                "stale_days": 0,
+                "needs_reconfirm": False,
+            }
+        prefs = (
+            self._encryptor.decrypt_json(profile.preferences_encrypted)
+            if profile.preferences_encrypted
+            else None
+        )
+        stale_days, needs_reconfirm = _staleness_meta(profile.updated_at)
+        return {
+            "memory_opt_in": True,
+            "has_recovery_code": bool(profile.recovery_code_hash),
+            "preferences": prefs,
+            "updated_at": profile.updated_at.isoformat(),
+            "stale_days": stale_days,
+            "needs_reconfirm": needs_reconfirm,
+        }
+
+    async def confirm_profile(
+        self,
+        session: AsyncSession,
+        raw_token: str | None,
+    ) -> dict[str, Any]:
+        if not raw_token:
+            raise NotFoundError("未找到可确认的偏好记忆")
+        profile = (
+            await session.execute(
+                select(MemoryProfile).where(
+                    MemoryProfile.memory_token_hash == hash_token(raw_token)
+                )
+            )
+        ).scalar_one_or_none()
+        if profile is None or not profile.memory_opt_in:
+            raise NotFoundError("未找到可确认的偏好记忆")
+        profile.updated_at = datetime.now(UTC)
+        await session.commit()
         prefs = (
             self._encryptor.decrypt_json(profile.preferences_encrypted)
             if profile.preferences_encrypted
@@ -69,6 +125,8 @@ class MemoryService:
             "has_recovery_code": bool(profile.recovery_code_hash),
             "preferences": prefs,
             "updated_at": profile.updated_at.isoformat(),
+            "stale_days": 0,
+            "needs_reconfirm": False,
         }
 
     async def upsert_profile(
@@ -128,6 +186,8 @@ class MemoryService:
             "recovery_code": plain_recovery_code,
             "preferences": prefs,
             "updated_at": profile.updated_at.isoformat(),
+            "stale_days": 0,
+            "needs_reconfirm": False,
         }
 
     async def recover(
@@ -160,6 +220,8 @@ class MemoryService:
             "has_recovery_code": True,
             "preferences": prefs,
             "updated_at": profile.updated_at.isoformat(),
+            "stale_days": 0,
+            "needs_reconfirm": False,
         }
 
     async def delete_profile(self, session: AsyncSession, raw_token: str | None) -> bool:

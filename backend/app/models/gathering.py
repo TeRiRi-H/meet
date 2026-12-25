@@ -1,5 +1,6 @@
 import uuid
 from datetime import datetime
+from typing import Any
 
 from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, Uuid
 from sqlalchemy.orm import Mapped, mapped_column
@@ -25,7 +26,11 @@ class Gathering(Base):
     city: Mapped[str] = mapped_column(String(32), nullable=False, default="beijing")
     target_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     dining_duration_min: Mapped[int] = mapped_column(Integer, nullable=False, default=90)
+    strict_arrival_time: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     cuisine_keywords: Mapped[list[str]] = mapped_column(JSONType, nullable=False, default=list)
+    activity_log: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONType, nullable=False, default=list
+    )
     strategy: Mapped[str] = mapped_column(String(32), nullable=False, default="minimax")
     prioritize_member_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
     locked_restaurant_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)

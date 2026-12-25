@@ -12,9 +12,13 @@ def sort_key(
     total_dur = float(ev.total_duration_min) if ev.total_duration_min is not None else inf
     cost = float(ev.avg_cost_est) if ev.avg_cost_est is not None else inf
     unverified = float(ev.unverified_must_count)
+    # Mild bounded bonus only when members explicitly stated personal "want to eat" cuisines.
+    bonus = float(min(ev.cuisine_match_count * 4, 12)) if ev.cuisine_match_count > 0 else 0.0
+    eff_max = max(0.0, max_dur - bonus) if max_dur != inf else inf
+    eff_total = max(0.0, total_dur - bonus) if total_dur != inf else inf
 
     if strategy == SortStrategy.MIN_TOTAL:
-        return (unverified, total_dur, max_dur, cost, -float(ev.prefer_score))
+        return (unverified, eff_total, eff_max, cost, -float(ev.prefer_score))
 
     if strategy == SortStrategy.PRIORITIZE_MEMBER and prioritize_member_id:
         target = next(
@@ -24,9 +28,10 @@ def sort_key(
         member_dur = (
             float(target.duration_min) if target and target.duration_min is not None else inf
         )
-        return (unverified, member_dur, max_dur, total_dur, cost, -float(ev.prefer_score))
+        eff_member = max(0.0, member_dur - bonus) if member_dur != inf else inf
+        return (unverified, eff_member, eff_max, eff_total, cost, -float(ev.prefer_score))
 
-    return (unverified, max_dur, total_dur, cost, -float(ev.prefer_score))
+    return (unverified, eff_max, eff_total, cost, -float(ev.prefer_score))
 
 
 def rank_candidates(
@@ -111,6 +116,8 @@ def _build_summary(
             parts.append(f"最长路程 {item.max_duration_min} 分钟")
     if delta_text:
         parts.append(delta_text)
+    if item.matched_cuisines:
+        parts.append(f"命中想吃：{'、'.join(item.matched_cuisines[:3])}")
     if item.unverified_must_count > 0:
         parts.append(f"有 {item.unverified_must_count} 项信息待确认")
     return "；".join(parts)

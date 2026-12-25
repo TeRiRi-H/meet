@@ -98,6 +98,12 @@ class CityHubRegistry:
             return []
         return [hub for hub in dataset.hubs if hub.is_hot_area]
 
+    def get_all_hubs(self, city: str) -> list[CityHub]:
+        dataset = self.resolve_city(city)
+        if not dataset:
+            return []
+        return list(dataset.hubs)
+
     def search_hubs(self, city: str, query: str = "", limit: int = 10) -> list[CityHub]:
         dataset = self.resolve_city(city)
         if not dataset:

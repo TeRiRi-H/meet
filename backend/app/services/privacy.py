@@ -4,6 +4,7 @@ from typing import Any, Literal
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.agent.templates import render_final_notice
 from app.core.security import FieldEncryptor
 from app.engine.types import DecisionResult, TravelMode
 from app.models.gathering import Gathering
@@ -12,6 +13,7 @@ from app.models.restaurant import CandidateRestaurant
 from app.models.snapshot import DecisionSnapshot
 from app.models.vote import Vote
 from app.schemas.views import (
+    ActivityLogEntry,
     CollabGatheringView,
     CollabMemberSummary,
     MyParticipantProfile,
@@ -215,6 +217,9 @@ class PrivacyProjector:
                 budget_level=viewer_participant.budget_level,  # type: ignore[arg-type]
                 dietary_tags=list(viewer_participant.dietary_tags or []),
                 dietary_level=viewer_participant.dietary_level,  # type: ignore[arg-type]
+                preferred_cuisines=list(viewer_participant.preferred_cuisines or []),
+                max_commute_min=viewer_participant.max_commute_min,
+                row_version=int(viewer_participant.row_version or 1),
                 private_note=note_val,
                 navigation_links=nav_links,
             )
@@ -225,6 +230,37 @@ class PrivacyProjector:
             snapshot,
             viewer_participant.id if viewer_participant else None,
         )
+        approved_count = sum(v.approve + v.acceptable for v in votes_summary)
+        final_notice_draft: str | None = None
+        if decision and (gathering.confirmed_restaurant_id or decision.recommended):
+            rec = decision.recommended
+            final_rest_name = rec.name if rec else "待定餐厅"
+            final_station = rec.near_station if rec else ""
+            final_cost = rec.avg_cost_est if rec else None
+            if target_rest_id is not None:
+                rest_row = (
+                    await session.execute(
+                        select(CandidateRestaurant).where(CandidateRestaurant.id == target_rest_id)
+                    )
+                ).scalar_one_or_none()
+                if rest_row is not None:
+                    final_rest_name = rest_row.name
+                    final_station = rest_row.near_station
+                    final_cost = rest_row.avg_cost_est
+            final_notice_draft = render_final_notice(
+                target_time=ensure_tz(gathering.confirmed_time or gathering.target_time),
+                restaurant_name=final_rest_name,
+                near_station=final_station,
+                avg_cost_est=final_cost,
+                max_duration_min=rec.max_duration_min if rec else None,
+                approved_count=approved_count,
+                total_members=sum(1 for p in participants if p.status != "withdrawn"),
+                nav_url=nav_links.get("amap"),
+            )
+
+        recent_changes = [
+            ActivityLogEntry.model_validate(item) for item in (gathering.activity_log or [])
+        ]
 
         return CollabGatheringView(
             id=str(gathering.id),
@@ -237,6 +273,7 @@ class PrivacyProjector:
             revision=gathering.revision,
             is_stale=bool(snapshot.is_stale) if snapshot else False,
             target_time=ensure_tz(gathering.target_time),
+            strict_arrival_time=bool(gathering.strict_arrival_time),
             dining_duration_min=gathering.dining_duration_min,
             cuisine_keywords=list(gathering.cuisine_keywords or []),
             strategy=gathering.strategy,
@@ -252,12 +289,14 @@ class PrivacyProjector:
                 ensure_tz(gathering.confirmed_time) if gathering.confirmed_time else None
             ),
             confirmed_message=gathering.confirmed_message,
+            final_notice_draft=final_notice_draft,
             invite_enabled=gathering.invite_enabled,
             viewer_role=viewer_role,
             participants_summary=summaries,
             my_profile=my_profile,
             decision=decision,
             votes_summary=votes_summary,
+            recent_changes=recent_changes,
             navigation_links=nav_links,
         )
 

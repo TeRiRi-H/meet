@@ -35,7 +35,7 @@ def _check_status(ev: RestaurantEval, kind: str) -> CheckStatus | None:
 
 def _is_non_arrival_ok(ev: RestaurantEval, ignore_budget: bool = False) -> bool:
     for check in ev.checks:
-        if check.kind == "arrival_time":
+        if check.kind in {"arrival_time", "commute_limit"}:
             continue
         if ignore_budget and check.kind == "budget":
             continue
@@ -48,7 +48,49 @@ def _build_keep_budget_option(
     evaluated: list[RestaurantEval],
     target_time: datetime,
     effective_budget_max: int | None,
+    strict_arrival_time: bool = True,
 ) -> ConflictOption | None:
+    budget_label = (
+        f"{effective_budget_max} 元预算" if effective_budget_max is not None else "其他限制"
+    )
+    if not strict_arrival_time:
+        candidates = [
+            ev
+            for ev in evaluated
+            if _is_non_arrival_ok(ev, ignore_budget=False) and ev.max_duration_min is not None
+        ]
+        if not candidates:
+            return None
+        best = min(
+            candidates,
+            key=lambda ev: (
+                ev.unverified_must_count,
+                max((mr.commute_over_min for mr in ev.member_routes), default=0),
+                ev.max_duration_min or 9999,
+                ev.avg_cost_est if ev.avg_cost_est is not None else 99999,
+            ),
+        )
+        over = max((mr.commute_over_min for mr in best.member_routes), default=0)
+        commute_check = next((c for c in best.checks if c.kind == "commute_limit"), None)
+        return ConflictOption(
+            option_key="keep_budget",
+            title=f"保留 {budget_label}",
+            restaurant_id=best.restaurant_id,
+            restaurant_name=best.name,
+            near_station=best.near_station,
+            avg_cost_est=best.avg_cost_est,
+            max_duration_min=best.max_duration_min,
+            latest_eta=best.latest_eta,
+            suggested_time=None,
+            time_delay_min=0,
+            commute_over_min=over,
+            budget_over_yuan=0,
+            tradeoff_text=f"保留 {budget_label}，通勤预期放宽 {over} 分钟",
+            large_delay_warning=over > MAX_REASONABLE_DELAY_MIN,
+            affected_member_ids=commute_check.affected_member_ids if commute_check else [],
+            evaluation=best,
+        )
+
     candidates = [
         ev
         for ev in evaluated
@@ -69,9 +111,6 @@ def _build_keep_budget_option(
     suggested_time = ceil_to_interval(best.latest_eta, ROUNDING_INTERVAL_MIN)
     delay_min = max(0, int((suggested_time - target_time).total_seconds() // 60))
     large_delay = delay_min > MAX_REASONABLE_DELAY_MIN
-    budget_label = (
-        f"{effective_budget_max} 元预算" if effective_budget_max is not None else "其他限制"
-    )
     tradeoff = f"保留 {budget_label}，晚 {delay_min} 分钟开饭（{suggested_time.strftime('%H:%M')}）"
     if large_delay:
         tradeoff += "（延后较大，建议考虑更换区域）"
@@ -95,17 +134,26 @@ def _build_keep_budget_option(
     )
 
 
+def _time_checks_satisfied(ev: RestaurantEval) -> bool:
+    arrival = _check_status(ev, "arrival_time")
+    commute = _check_status(ev, "commute_limit")
+    if arrival is not None and arrival != CheckStatus.SATISFIED:
+        return False
+    return not (commute is not None and commute != CheckStatus.SATISFIED)
+
+
 def _build_keep_time_option(
     evaluated: list[RestaurantEval],
     target_time: datetime,
     effective_budget_max: int | None,
+    strict_arrival_time: bool = True,
 ) -> ConflictOption | None:
     if effective_budget_max is None:
         return None
     candidates = [
         ev
         for ev in evaluated
-        if _check_status(ev, "arrival_time") == CheckStatus.SATISFIED
+        if _time_checks_satisfied(ev)
         and _is_non_arrival_ok(ev, ignore_budget=True)
         and ev.avg_cost_est is not None
         and ev.avg_cost_est > effective_budget_max
@@ -122,22 +170,30 @@ def _build_keep_time_option(
         ),
     )
     over = (best.avg_cost_est or 0) - effective_budget_max
+    if strict_arrival_time:
+        title = f"保留 {target_time.strftime('%H:%M')} 开饭"
+        tradeoff = (
+            f"保留 {target_time.strftime('%H:%M')} 开饭，"
+            f"预计人均 {best.avg_cost_est} 元（预算提高 {over} 元）"
+        )
+        suggested_time: datetime | None = target_time
+    else:
+        title = "保留通勤预期时间"
+        tradeoff = f"保留通勤预期，预计人均 {best.avg_cost_est} 元（预算提高 {over} 元）"
+        suggested_time = None
     return ConflictOption(
         option_key="keep_time",
-        title=f"保留 {target_time.strftime('%H:%M')} 开饭",
+        title=title,
         restaurant_id=best.restaurant_id,
         restaurant_name=best.name,
         near_station=best.near_station,
         avg_cost_est=best.avg_cost_est,
         max_duration_min=best.max_duration_min,
         latest_eta=best.latest_eta,
-        suggested_time=target_time,
+        suggested_time=suggested_time,
         time_delay_min=0,
         budget_over_yuan=over,
-        tradeoff_text=(
-            f"保留 {target_time.strftime('%H:%M')} 开饭，"
-            f"预计人均 {best.avg_cost_est} 元（预算提高 {over} 元）"
-        ),
+        tradeoff_text=tradeoff,
         evaluation=best,
     )
 
@@ -229,6 +285,7 @@ def evaluate_gathering(engine_input: EngineInput) -> DecisionResult:
             budget_owner_ids=budget_owner_ids,
             privacy_mode=engine_input.privacy_mode,
             preferred_cuisines=engine_input.preferred_cuisines,
+            strict_arrival_time=engine_input.strict_arrival_time,
         )
         for restaurant in engine_input.restaurants
     ]
@@ -261,16 +318,29 @@ def evaluate_gathering(engine_input: EngineInput) -> DecisionResult:
         )
 
     keep_budget = _build_keep_budget_option(
-        evaluated, engine_input.target_time, effective_budget_max
+        evaluated,
+        engine_input.target_time,
+        effective_budget_max,
+        strict_arrival_time=engine_input.strict_arrival_time,
     )
-    keep_time = _build_keep_time_option(evaluated, engine_input.target_time, effective_budget_max)
+    keep_time = _build_keep_time_option(
+        evaluated,
+        engine_input.target_time,
+        effective_budget_max,
+        strict_arrival_time=engine_input.strict_arrival_time,
+    )
     conflict_options = [opt for opt in (keep_budget, keep_time) if opt is not None]
     fallbacks = [
-        "让最晚出发的成员改乘打车重新估算",
+        "让最晚出发或通勤最远的成员改乘打车重新估算",
         "扩大搜索商圈半径或放宽菜系偏好",
         "手动添加心仪的餐厅到候选池对比",
     ]
-    if effective_budget_max is not None:
+    if not engine_input.strict_arrival_time:
+        if effective_budget_max is not None:
+            summary = f"当前预算上限 {effective_budget_max} 元内没有满足全员通勤预期的候选餐厅"
+        else:
+            summary = "没有候选餐厅能同时满足全员通勤预期与饮食限制"
+    elif effective_budget_max is not None:
         summary = (
             f"当前预算上限 {effective_budget_max} 元内"
             f"没有赶得上 {engine_input.target_time.strftime('%H:%M')} 的候选餐厅"

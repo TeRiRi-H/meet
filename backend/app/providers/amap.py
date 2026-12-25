@@ -1,5 +1,6 @@
 import asyncio
 import math
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
@@ -29,18 +30,119 @@ AMAP_BASE_URL = "https://restapi.amap.com"
 _QPS_ERROR_CODES = {"10021", "CUQPS_HAS_EXCEEDED_THE_LIMIT"}
 _QUOTA_ERROR_CODES = {"10003", "DAILY_QUERY_OVER_LIMIT", "INVALID_USER_KEY"}
 
+# Inverse-speed weights pull the candidate area toward slower commuters.
+TRAVEL_SPEED_KMH: dict[TravelMode, float] = {
+    TravelMode.WALKING: 5.0,
+    TravelMode.BICYCLING: 15.0,
+    TravelMode.TRANSIT: 25.0,
+    TravelMode.DRIVING: 40.0,
+}
+
+
+@dataclass(frozen=True)
+class WeightedOrigin:
+    coord: Coord
+    mode: TravelMode = TravelMode.TRANSIT
+
+
+def _offset_coord(base: Coord, dx_km: float, dy_km: float) -> Coord:
+    lat_rad = math.radians(base.lat)
+    km_per_deg_lat = 111.0
+    km_per_deg_lng = max(10.0, 111.0 * math.cos(lat_rad))
+    return Coord(
+        lng=max(-180.0, min(180.0, base.lng + dx_km / km_per_deg_lng)),
+        lat=max(-90.0, min(90.0, base.lat + dy_km / km_per_deg_lat)),
+    )
+
 
 def select_search_centers(
     member_coords: list[Coord],
     hot_hubs: list[CityHub],
     max_centers: int = 3,
+    *,
+    weighted_origins: list[WeightedOrigin] | None = None,
+    all_hubs: list[CityHub] | None = None,
 ) -> list[Coord]:
-    """Two-stage spatial convergence: geometric centroid + nearest hot business hubs."""
-    if not member_coords:
+    """Inverse-speed weighted centroid + zero-API local subway hub snapping & deduplication."""
+    if weighted_origins:
+        total_weight = 0.0
+        sum_lng = 0.0
+        sum_lat = 0.0
+        coords_for_spread: list[Coord] = []
+        for item in weighted_origins:
+            speed = TRAVEL_SPEED_KMH.get(item.mode, 25.0)
+            weight = 1.0 / speed
+            sum_lng += item.coord.lng * weight
+            sum_lat += item.coord.lat * weight
+            total_weight += weight
+            coords_for_spread.append(item.coord)
+        centroid = Coord(
+            lng=round(sum_lng / total_weight, 5),
+            lat=round(sum_lat / total_weight, 5),
+        )
+    elif member_coords:
+        avg_lng = sum(c.lng for c in member_coords) / len(member_coords)
+        avg_lat = sum(c.lat for c in member_coords) / len(member_coords)
+        centroid = Coord(lng=round(avg_lng, 5), lat=round(avg_lat, 5))
+        coords_for_spread = member_coords
+    else:
         return [hub.coord for hub in hot_hubs[:max_centers]]
-    avg_lng = sum(c.lng for c in member_coords) / len(member_coords)
-    avg_lat = sum(c.lat for c in member_coords) / len(member_coords)
-    centroid = Coord(lng=round(avg_lng, 5), lat=round(avg_lat, 5))
+
+    pool = all_hubs if all_hubs else hot_hubs
+    if not pool:
+        return [centroid]
+
+    # Sample up to 5 local points around centroid and snap to nearest subway hub (0 API calls).
+    sample_points = [centroid]
+    if len(coords_for_spread) >= 2 and max_centers > 1:
+        max_dist_km = 0.0
+        for i, a in enumerate(coords_for_spread):
+            for b in coords_for_spread[i + 1 :]:
+                max_dist_km = max(max_dist_km, haversine_km(a, b))
+        if max_dist_km > 2.0:
+            step_km = min(max_dist_km * 0.3, 2.5)
+            sample_points.extend(
+                [
+                    _offset_coord(centroid, step_km, 0.0),
+                    _offset_coord(centroid, -step_km, 0.0),
+                    _offset_coord(centroid, 0.0, step_km),
+                    _offset_coord(centroid, 0.0, -step_km),
+                ]
+            )
+
+    snapped_hubs: dict[str, CityHub] = {}
+    for pt in sample_points:
+        nearest = min(
+            pool,
+            key=lambda hub: (
+                haversine_km(pt, hub.coord) - (0.3 if hub.is_hot_area else 0.0),
+                hub.id,
+            ),
+            default=None,
+        )
+        if nearest is not None and haversine_km(pt, nearest.coord) <= 2.5:
+            snapped_hubs[nearest.id] = nearest
+
+    if snapped_hubs:
+        ordered_hubs = sorted(
+            snapped_hubs.values(),
+            key=lambda hub: haversine_km(centroid, hub.coord),
+        )
+        centers: list[Coord] = []
+        for hub in ordered_hubs:
+            if all(haversine_km(hub.coord, existing) >= 1.2 for existing in centers):
+                centers.append(hub.coord)
+            if len(centers) >= max_centers:
+                break
+        if len(centers) < max_centers:
+            for hub in sorted(hot_hubs, key=lambda h: haversine_km(centroid, h.coord)):
+                if all(haversine_km(hub.coord, existing) >= 1.2 for existing in centers):
+                    centers.append(hub.coord)
+                if len(centers) >= max_centers:
+                    break
+        return centers
+
+    # Fallback when no local subway station is within 2.5 km of sampled points.
     centers = [centroid]
     if hot_hubs and max_centers > 1:
         sorted_hubs = sorted(hot_hubs, key=lambda hub: haversine_km(centroid, hub.coord))

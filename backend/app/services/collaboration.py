@@ -24,7 +24,12 @@ from app.schemas.views import (
     VoteRequest,
 )
 from app.services.analytics_helper import record_event
-from app.services.gathering import GatheringService, ensure_tz
+from app.services.gathering import (
+    GatheringService,
+    _default_departure_time,
+    append_activity,
+    ensure_tz,
+)
 from app.services.privacy import PrivacyProjector
 
 
@@ -98,7 +103,9 @@ class CollaborationService:
         if not verify_invite_token(gathering, req.invite_token):
             raise ForbiddenError("邀请链接已关闭或已失效")
 
-        await self._gathering_service.bump_revision(session, gathering, req.expected_revision)
+        await self._gathering_service.bump_revision(
+            session, gathering, req.expected_revision, atomic_only=(req.expected_revision is None)
+        )
         raw_token = generate_secret_token(32)
         origin_payload = {
             "label": req.origin_label,
@@ -106,6 +113,16 @@ class CollaborationService:
             "lat": req.origin_lat,
             "hub_id": req.hub_id,
         }
+        depart_at = (
+            ensure_tz(req.earliest_departure_at)
+            if req.earliest_departure_at is not None
+            else _default_departure_time(ensure_tz(gathering.target_time))
+        )
+        budget_level = (
+            "must"
+            if (req.budget_max is not None and req.budget_level.value == "any")
+            else req.budget_level.value
+        )
         participant = Participant(
             gathering_id=gathering.id,
             token_hash=hash_token(raw_token),
@@ -118,14 +135,22 @@ class CollaborationService:
                 if req.budget_max is not None
                 else None
             ),
-            budget_level=req.budget_level.value,
+            budget_level=budget_level,
             private_note_encrypted=(
                 self._encryptor.encrypt_str(req.private_note) if req.private_note else None
             ),
-            earliest_departure_at=ensure_tz(req.earliest_departure_at),
+            earliest_departure_at=depart_at,
             travel_mode=req.travel_mode.value,
             dietary_tags=req.dietary_tags,
             dietary_level=req.dietary_level.value,
+            preferred_cuisines=[kw.strip() for kw in req.preferred_cuisines if kw.strip()],
+            max_commute_min=req.max_commute_min,
+        )
+        append_activity(
+            gathering,
+            actor_label=participant.display_name,
+            action="member_joined",
+            summary=f"「{participant.display_name}」加入了聚餐并提交了条件",
         )
         session.add(participant)
         await session.flush()
@@ -155,8 +180,21 @@ class CollaborationService:
         participant: Participant,
         req: UpdateMeRequest,
     ) -> dict[str, Any]:
-        await self._gathering_service.bump_revision(session, gathering, req.expected_revision)
+        # Member-isolated optimistic concurrency: unrelated members never collide with 409.
+        if (
+            req.expected_participant_version is not None
+            and req.expected_participant_version != participant.row_version
+        ):
+            raise RevisionConflictError(
+                "你的个人条件已被另一窗口更新，请刷新后重试",
+                details={"conflict_fields": ["participant"]},
+            )
+        await self._gathering_service.bump_revision(
+            session, gathering, req.expected_revision, atomic_only=(req.expected_revision is None)
+        )
         refresh_routes = False
+        sensitive_changed = False
+        non_sensitive_notes: list[str] = []
 
         if req.display_name is not None:
             participant.display_name = req.display_name.strip()
@@ -171,31 +209,73 @@ class CollaborationService:
                 }
             )
             refresh_routes = True
+            sensitive_changed = True
         if req.earliest_departure_at is not None:
             participant.earliest_departure_at = ensure_tz(req.earliest_departure_at)
+            non_sensitive_notes.append(
+                f"出发时间改为 {participant.earliest_departure_at.strftime('%H:%M')}"
+            )
         elif req.late_by_minutes is not None:
             participant.earliest_departure_at = ensure_tz(
                 participant.earliest_departure_at
             ) + timedelta(minutes=req.late_by_minutes)
+            non_sensitive_notes.append(f"出发时间延后了 {req.late_by_minutes} 分钟")
         if req.travel_mode is not None and req.travel_mode.value != participant.travel_mode:
             participant.travel_mode = req.travel_mode.value
             refresh_routes = True
+            sensitive_changed = True
         if req.budget_max is not None:
             participant.budget_max_encrypted = self._encryptor.encrypt_str(str(req.budget_max))
+            sensitive_changed = True
         if req.budget_level is not None:
             participant.budget_level = req.budget_level.value
+            sensitive_changed = True
         if req.dietary_tags is not None:
             participant.dietary_tags = req.dietary_tags
+            non_sensitive_notes.append("更新了忌口偏好")
         if req.dietary_level is not None:
             participant.dietary_level = req.dietary_level.value
+        if req.preferred_cuisines is not None:
+            participant.preferred_cuisines = [
+                kw.strip() for kw in req.preferred_cuisines if kw.strip()
+            ]
+            non_sensitive_notes.append("更新了想吃的菜系")
+        if req.clear_max_commute:
+            participant.max_commute_min = None
+            non_sensitive_notes.append("取消了通勤时间上限")
+        elif req.max_commute_min is not None:
+            participant.max_commute_min = req.max_commute_min
+            non_sensitive_notes.append(f"通勤预期调整为 {req.max_commute_min} 分钟内")
         if req.private_note is not None:
             participant.private_note_encrypted = (
                 self._encryptor.encrypt_str(req.private_note) if req.private_note else None
             )
+            sensitive_changed = True
         if req.status is not None:
             participant.status = req.status
+            if req.status == "withdrawn":
+                non_sensitive_notes.append("本次临时退出")
         if req.withdraw_reason is not None:
             participant.withdraw_reason = req.withdraw_reason
+
+        participant.row_version = int(participant.row_version or 1) + 1
+
+        if sensitive_changed:
+            append_activity(
+                gathering,
+                actor_label="成员",
+                action="sensitive_update",
+                summary="有成员更新了出行或预算条件，方案已重算",
+                privacy_redacted=True,
+            )
+        elif non_sensitive_notes:
+            append_activity(
+                gathering,
+                actor_label=participant.display_name,
+                action="member_update",
+                summary=f"「{participant.display_name}」{'，'.join(non_sensitive_notes)}",
+                privacy_redacted=False,
+            )
 
         if refresh_routes:
             await session.execute(
@@ -249,7 +329,13 @@ class CollaborationService:
         participant: Participant,
         reason: str | None = None,
     ) -> dict[str, Any]:
-        await self._gathering_service.bump_revision(session, gathering, None)
+        await self._gathering_service.bump_revision(session, gathering, None, atomic_only=True)
+        append_activity(
+            gathering,
+            actor_label=participant.display_name,
+            action="member_deleted",
+            summary=f"「{participant.display_name}」退出了聚餐并清空个人记录",
+        )
         await record_event(
             session,
             "participant_withdrawn",

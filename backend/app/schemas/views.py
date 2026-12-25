@@ -39,6 +39,15 @@ class CollabMemberSummary(BaseModel):
     has_late_risk: bool = False
 
 
+class ActivityLogEntry(BaseModel):
+    id: str
+    at: str
+    actor_label: str
+    action: str
+    summary: str
+    privacy_redacted: bool = False
+
+
 class MyParticipantProfile(BaseModel):
     """Private fields returned exclusively to the owning participant."""
 
@@ -53,6 +62,9 @@ class MyParticipantProfile(BaseModel):
     budget_level: ConstraintLevel
     dietary_tags: list[str] = Field(default_factory=list)
     dietary_level: ConstraintLevel
+    preferred_cuisines: list[str] = Field(default_factory=list)
+    max_commute_min: int | None = None
+    row_version: int = 1
     private_note: str | None = None
     navigation_links: dict[str, str] = Field(default_factory=dict)
 
@@ -79,6 +91,7 @@ class CollabGatheringView(BaseModel):
     revision: int
     is_stale: bool
     target_time: datetime
+    strict_arrival_time: bool = True
     dining_duration_min: int
     cuisine_keywords: list[str] = Field(default_factory=list)
     strategy: str
@@ -86,12 +99,14 @@ class CollabGatheringView(BaseModel):
     confirmed_restaurant_id: str | None = None
     confirmed_time: datetime | None = None
     confirmed_message: str | None = None
+    final_notice_draft: str | None = None
     invite_enabled: bool
     viewer_role: Literal["host", "participant"]
     participants_summary: list[CollabMemberSummary] = Field(default_factory=list)
     my_profile: MyParticipantProfile | None = None
     decision: DecisionResult | None = None
     votes_summary: list[VoteCountSummary] = Field(default_factory=list)
+    recent_changes: list[ActivityLogEntry] = Field(default_factory=list)
     navigation_links: dict[str, str] = Field(default_factory=dict)
     estimate_disclaimer: str = (
         "预计人均与预计到达时间均为估算值，不保证实际消费、准点到达或到店有座。"
@@ -110,17 +125,20 @@ class JoinParticipantRequest(BaseModel):
     origin_lng: float = Field(ge=-180.0, le=180.0)
     origin_lat: float = Field(ge=-90.0, le=90.0)
     hub_id: str | None = None
-    earliest_departure_at: datetime
+    earliest_departure_at: datetime | None = None
     travel_mode: TravelMode = TravelMode.TRANSIT
     budget_max: int | None = Field(default=None, ge=1, le=10000)
     budget_level: ConstraintLevel = ConstraintLevel.ANY
     dietary_tags: list[str] = Field(default_factory=list)
     dietary_level: ConstraintLevel = ConstraintLevel.MUST
+    preferred_cuisines: list[str] = Field(default_factory=list)
+    max_commute_min: int | None = Field(default=None, ge=5, le=300)
     private_note: str | None = Field(default=None, max_length=300)
 
 
 class UpdateMeRequest(BaseModel):
     expected_revision: int | None = Field(default=None, ge=1)
+    expected_participant_version: int | None = Field(default=None, ge=1)
     display_name: str | None = Field(default=None, min_length=1, max_length=64)
     origin_label: str | None = Field(default=None, min_length=1, max_length=120)
     origin_lng: float | None = Field(default=None, ge=-180.0, le=180.0)
@@ -133,6 +151,9 @@ class UpdateMeRequest(BaseModel):
     budget_level: ConstraintLevel | None = None
     dietary_tags: list[str] | None = None
     dietary_level: ConstraintLevel | None = None
+    preferred_cuisines: list[str] | None = None
+    max_commute_min: int | None = Field(default=None, ge=5, le=300)
+    clear_max_commute: bool = False
     private_note: str | None = Field(default=None, max_length=300)
     status: Literal["ready", "withdrawn"] | None = None
     withdraw_reason: str | None = Field(default=None, max_length=200)

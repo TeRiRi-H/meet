@@ -79,6 +79,15 @@ async def recover_memory_profile(
     return payload
 
 
+@router.post("/confirm")
+async def confirm_memory_profile(
+    request: Request,
+    session: DbSession,
+) -> dict[str, Any]:
+    svc: MemoryService = request.app.state.memory_service
+    return await svc.confirm_profile(session, _extract_memory_token(request))
+
+
 @router.delete("/profile")
 async def delete_memory_profile(
     request: Request,

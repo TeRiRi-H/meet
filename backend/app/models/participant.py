@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, Index, String, Text, Uuid
+from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, Text, Uuid
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, JSONType, utcnow
@@ -27,6 +27,9 @@ class Participant(Base):
     travel_mode: Mapped[str] = mapped_column(String(16), nullable=False, default="transit")
     dietary_tags: Mapped[list[str]] = mapped_column(JSONType, nullable=False, default=list)
     dietary_level: Mapped[str] = mapped_column(String(16), nullable=False, default="must")
+    preferred_cuisines: Mapped[list[str]] = mapped_column(JSONType, nullable=False, default=list)
+    max_commute_min: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    row_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     withdraw_reason: Mapped[str | None] = mapped_column(String(200), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, nullable=False

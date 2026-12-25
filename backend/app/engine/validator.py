@@ -70,6 +70,8 @@ def evaluate_member_routes(
                     duration_min=None,
                     eta=None,
                     late_by_min=0,
+                    commute_over_min=0,
+                    max_commute_min=member.max_commute_min,
                     walk_distance_m=route.walk_distance_m if route else None,
                     mode=route.mode if route else member.travel_mode,
                 )
@@ -77,6 +79,11 @@ def evaluate_member_routes(
             continue
         eta = member.earliest_departure_at + timedelta(minutes=route.duration_min)
         late_by = max(0, int((eta - target_time).total_seconds() // 60))
+        commute_over = (
+            max(0, route.duration_min - member.max_commute_min)
+            if member.max_commute_min is not None
+            else 0
+        )
         evals.append(
             MemberRouteEval(
                 member_id=member.id,
@@ -84,11 +91,51 @@ def evaluate_member_routes(
                 duration_min=route.duration_min,
                 eta=eta,
                 late_by_min=late_by,
+                commute_over_min=commute_over,
+                max_commute_min=member.max_commute_min,
                 walk_distance_m=route.walk_distance_m,
                 mode=route.mode,
             )
         )
     return evals, missing_member_ids
+
+
+def _check_commute_limit(
+    member_routes: list[MemberRouteEval],
+    missing_member_ids: list[str],
+    members: list[MemberInput],
+) -> ConstraintCheck | None:
+    limited_ids = {m.id for m in members if m.max_commute_min is not None}
+    if not limited_ids:
+        return None
+    missing_limited = [mid for mid in missing_member_ids if mid in limited_ids]
+    if missing_limited:
+        return ConstraintCheck(
+            kind="commute_limit",
+            level=ConstraintLevel.MUST,
+            status=CheckStatus.UNVERIFIED,
+            message="部分成员路线耗时缺失，无法核对通勤预期",
+            affected_member_ids=missing_limited,
+            missing_field="route_duration_min",
+            hint="可重新查询路线或手动补填预计耗时",
+        )
+    over_members = [item for item in member_routes if item.commute_over_min > 0]
+    if not over_members:
+        return ConstraintCheck(
+            kind="commute_limit",
+            level=ConstraintLevel.MUST,
+            status=CheckStatus.SATISFIED,
+            message="全员满足通勤预期时间",
+        )
+    worst = max(over_members, key=lambda item: item.commute_over_min)
+    return ConstraintCheck(
+        kind="commute_limit",
+        level=ConstraintLevel.MUST,
+        status=CheckStatus.VIOLATED,
+        message=f"超出通勤预期 {worst.commute_over_min} 分钟",
+        delta=worst.commute_over_min,
+        affected_member_ids=[item.member_id for item in over_members],
+    )
 
 
 def _check_arrival(
@@ -166,6 +213,7 @@ def _check_open_hours(
     member_routes: list[MemberRouteEval],
     target_time: datetime,
     dining_duration_min: int,
+    strict_arrival_time: bool = True,
 ) -> ConstraintCheck:
     windows = restaurant.open_windows or parse_open_windows(restaurant.open_hours_raw)
     if not windows:
@@ -177,8 +225,11 @@ def _check_open_hours(
             missing_field="open_hours_raw",
             hint="请核对营业时间或点击「补全」录入",
         )
-    etas = [item.eta for item in member_routes if item.eta is not None]
-    start_dt = min(etas) if etas else target_time
+    if strict_arrival_time:
+        etas = [item.eta for item in member_routes if item.eta is not None]
+        start_dt = min(etas) if etas else target_time
+    else:
+        start_dt = target_time
     end_dt = target_time + timedelta(minutes=dining_duration_min)
     if target_time.tzinfo is not None:
         start_dt = start_dt.astimezone(target_time.tzinfo)
@@ -246,12 +297,35 @@ def _check_dietary(restaurant: RestaurantInput, members: list[MemberInput]) -> C
     )
 
 
+def _match_cuisines(
+    restaurant: RestaurantInput,
+    members: list[MemberInput],
+    preferred_cuisines: list[str],
+) -> tuple[list[str], int]:
+    haystack = " ".join([restaurant.name, restaurant.cuisine, *restaurant.tags]).lower()
+    matched: list[str] = []
+    member_hits = 0
+    for member in members:
+        for kw in member.preferred_cuisines:
+            clean = kw.strip()
+            if clean and clean.lower() in haystack:
+                member_hits += 1
+                if clean not in matched:
+                    matched.append(clean)
+    for kw in preferred_cuisines:
+        clean = kw.strip()
+        if clean and clean.lower() in haystack and clean not in matched:
+            matched.append(clean)
+    return matched, member_hits
+
+
 def _compute_prefer_score(
     restaurant: RestaurantInput,
     members: list[MemberInput],
     preferred_cuisines: list[str],
+    cuisine_match_count: int = 0,
 ) -> int:
-    score = 0
+    score = cuisine_match_count * 2
     for member in members:
         if (
             member.budget_level == ConstraintLevel.PREFER
@@ -260,7 +334,7 @@ def _compute_prefer_score(
             and restaurant.avg_cost_est <= member.budget_max
         ):
             score += 2
-    haystack = " ".join([restaurant.cuisine, *restaurant.tags]).lower()
+    haystack = " ".join([restaurant.name, restaurant.cuisine, *restaurant.tags]).lower()
     for cuisine in preferred_cuisines:
         if cuisine.strip().lower() in haystack:
             score += 1
@@ -277,15 +351,27 @@ def evaluate_restaurant(
     budget_owner_ids: list[str],
     privacy_mode: bool,
     preferred_cuisines: list[str],
+    strict_arrival_time: bool = True,
 ) -> RestaurantEval:
     member_routes, missing_ids = evaluate_member_routes(
         restaurant, members, route_index, target_time
     )
-    checks: list[ConstraintCheck] = [
-        _check_arrival(member_routes, missing_ids, target_time),
-        _check_open_hours(restaurant, member_routes, target_time, dining_duration_min),
-        _check_dietary(restaurant, members),
-    ]
+    checks: list[ConstraintCheck] = []
+    if strict_arrival_time:
+        checks.append(_check_arrival(member_routes, missing_ids, target_time))
+    commute_check = _check_commute_limit(member_routes, missing_ids, members)
+    if commute_check is not None:
+        checks.append(commute_check)
+    checks.append(
+        _check_open_hours(
+            restaurant,
+            member_routes,
+            target_time,
+            dining_duration_min,
+            strict_arrival_time=strict_arrival_time,
+        )
+    )
+    checks.append(_check_dietary(restaurant, members))
     budget_check = _check_budget(restaurant, effective_budget_max, budget_owner_ids, privacy_mode)
     if budget_check is not None:
         checks.append(budget_check)
@@ -305,6 +391,9 @@ def evaluate_restaurant(
         for check in checks
         if check.level == ConstraintLevel.MUST and check.status == CheckStatus.UNVERIFIED
     )
+    matched_cuisines, cuisine_match_count = _match_cuisines(
+        restaurant, members, preferred_cuisines
+    )
 
     return RestaurantEval(
         restaurant_id=restaurant.id,
@@ -323,5 +412,9 @@ def evaluate_restaurant(
         checks=checks,
         has_must_violation=has_must_violation,
         unverified_must_count=unverified_must_count,
-        prefer_score=_compute_prefer_score(restaurant, members, preferred_cuisines),
+        prefer_score=_compute_prefer_score(
+            restaurant, members, preferred_cuisines, cuisine_match_count
+        ),
+        matched_cuisines=matched_cuisines,
+        cuisine_match_count=cuisine_match_count,
     )

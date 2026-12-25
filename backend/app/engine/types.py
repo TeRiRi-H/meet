@@ -51,6 +51,8 @@ class MemberInput(BaseModel):
     budget_level: ConstraintLevel = ConstraintLevel.ANY
     dietary_restrictions: list[str] = Field(default_factory=list)
     dietary_level: ConstraintLevel = ConstraintLevel.MUST
+    preferred_cuisines: list[str] = Field(default_factory=list)
+    max_commute_min: int | None = Field(default=None, ge=5, le=300)
     status: ParticipantStatus = ParticipantStatus.ACTIVE
 
 
@@ -89,6 +91,7 @@ class RouteInput(BaseModel):
 class EngineInput(BaseModel):
     target_time: datetime
     dining_duration_min: int = 90
+    strict_arrival_time: bool = True
     strategy: SortStrategy = SortStrategy.MINIMAX
     prioritize_member_id: str | None = None
     locked_restaurant_id: str | None = None
@@ -116,6 +119,8 @@ class MemberRouteEval(BaseModel):
     duration_min: int | None
     eta: datetime | None
     late_by_min: int = 0
+    commute_over_min: int = 0
+    max_commute_min: int | None = None
     walk_distance_m: int | None = None
     mode: TravelMode
     is_estimate: bool = True
@@ -139,6 +144,8 @@ class RestaurantEval(BaseModel):
     has_must_violation: bool
     unverified_must_count: int
     prefer_score: int
+    matched_cuisines: list[str] = Field(default_factory=list)
+    cuisine_match_count: int = 0
     is_estimate: bool = True
     reason_summary: str = ""
     delta_vs_baseline: str | None = None
@@ -155,6 +162,7 @@ class ConflictOption(BaseModel):
     latest_eta: datetime | None
     suggested_time: datetime | None
     time_delay_min: int = 0
+    commute_over_min: int = 0
     budget_over_yuan: int = 0
     tradeoff_text: str
     large_delay_warning: bool = False

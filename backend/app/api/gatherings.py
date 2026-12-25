@@ -12,10 +12,12 @@ from app.core.exceptions import NotFoundError, RateLimitExceededError, Validatio
 from app.core.rate_limit import InMemorySlidingWindowRateLimiter
 from app.models.restaurant import CandidateRestaurant
 from app.schemas.gathering import (
+    BatchImportRequest,
     ChatUpdateRequest,
     ConfirmGatheringRequest,
     CreateGatheringRequest,
     ManualRestaurantRequest,
+    ParseTextRequest,
     RecomputeRequest,
 )
 from app.services.analytics_helper import record_event
@@ -29,6 +31,7 @@ from app.services.gathering import (
     verify_host_secret,
 )
 from app.services.privacy import PrivacyProjector
+from app.services.text_import import parse_restaurant_text
 
 DbSession = Annotated[AsyncSession, Depends(get_db_session)]
 
@@ -151,6 +154,43 @@ async def add_or_patch_restaurant(
     return await request.app.state.privacy_projector.build_view(
         session, gathering, viewer_role="host"
     )
+
+
+@router.post("/gatherings/{gathering_ref}/restaurants/parse-text")
+async def parse_restaurants_from_text(
+    gathering_ref: str,
+    req: ParseTextRequest,
+    request: Request,
+    session: DbSession,
+) -> dict[str, Any]:
+    await _enforce_rate_limit(request, "restaurant_parse", max_requests=30)
+    gathering = await load_gathering_by_ref(session, gathering_ref)
+    require_host_access(gathering, _extract_host_secret(request, gathering.share_code))
+    candidates, used_llm = await parse_restaurant_text(req.text, request.app.state.llm_client)
+    return {
+        "candidates": [c.model_dump() for c in candidates],
+        "used_llm": used_llm,
+        "max_import": 5,
+    }
+
+
+@router.post("/gatherings/{gathering_ref}/restaurants/batch-import")
+async def batch_import_restaurants(
+    gathering_ref: str,
+    req: BatchImportRequest,
+    request: Request,
+    session: DbSession,
+) -> dict[str, Any]:
+    await _enforce_rate_limit(request, "restaurant_batch_import", max_requests=20)
+    svc: GatheringService = request.app.state.gathering_service
+    gathering = await load_gathering_by_ref(session, gathering_ref)
+    require_host_access(gathering, _extract_host_secret(request, gathering.share_code))
+    _snapshot, imported_names = await svc.batch_import_restaurants(session, gathering, req)
+    view = await request.app.state.privacy_projector.build_view(
+        session, gathering, viewer_role="host"
+    )
+    view["imported_names"] = imported_names
+    return view
 
 
 @router.post("/gatherings/{gathering_ref}/confirm")

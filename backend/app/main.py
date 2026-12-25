@@ -91,6 +91,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.rate_limiter = rate_limiter
     app.state.city_hubs = city_hubs
     app.state.providers = providers
+    app.state.llm_client = llm_client
     app.state.agent_patcher = agent_patcher
     gathering_service = GatheringService(
         encryptor=encryptor,

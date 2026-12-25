@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.fact_verifier import FactVerifier
 from app.agent.patcher import AgentPatcher
-from app.agent.templates import render_group_message
+from app.agent.templates import render_final_notice, render_group_message
 from app.core.event_bus import BusEvent, EventBus
 from app.core.exceptions import (
     ForbiddenError,
@@ -33,11 +33,13 @@ from app.models.gathering import Gathering
 from app.models.participant import Participant
 from app.models.restaurant import CandidateRestaurant, RouteEstimate
 from app.models.snapshot import DecisionSnapshot
-from app.providers.amap import select_search_centers
+from app.models.vote import Vote
+from app.providers.amap import WeightedOrigin, select_search_centers
 from app.providers.base import ExternalRestaurant, RouteResult
 from app.providers.city_hubs import CityHubRegistry, Coord
 from app.providers.factory import ProviderBundle
 from app.schemas.gathering import (
+    BatchImportRequest,
     ConfirmGatheringRequest,
     CreateGatheringRequest,
     ManualRestaurantRequest,
@@ -97,6 +99,38 @@ def _decrypt_note(encryptor: FieldEncryptor, p: Participant) -> str | None:
     return encryptor.decrypt_str(p.private_note_encrypted)
 
 
+def _default_target_time() -> datetime:
+    now = datetime.now(CST)
+    return now.replace(hour=19, minute=0, second=0, microsecond=0) + (
+        timedelta(days=1) if now.hour >= 21 else timedelta(days=0)
+    )
+
+
+def _default_departure_time(target_time: datetime) -> datetime:
+    return ensure_tz(target_time) - timedelta(minutes=50)
+
+
+def append_activity(
+    gathering: Gathering,
+    *,
+    actor_label: str,
+    action: str,
+    summary: str,
+    privacy_redacted: bool = False,
+) -> None:
+    """Append a concise attribution item to gathering.activity_log (keeps latest 15)."""
+    existing = list(gathering.activity_log or [])
+    entry = {
+        "id": uuid.uuid4().hex[:10],
+        "at": datetime.now(UTC).isoformat(),
+        "actor_label": actor_label,
+        "action": action,
+        "summary": summary,
+        "privacy_redacted": privacy_redacted,
+    }
+    gathering.activity_log = [entry, *existing][:15]
+
+
 def _to_member_input(encryptor: FieldEncryptor, p: Participant) -> MemberInput:
     status = ParticipantStatus.WITHDRAWN if p.status == "withdrawn" else ParticipantStatus.ACTIVE
     return MemberInput(
@@ -108,6 +142,8 @@ def _to_member_input(encryptor: FieldEncryptor, p: Participant) -> MemberInput:
         budget_level=ConstraintLevel(p.budget_level),
         dietary_restrictions=list(p.dietary_tags or []),
         dietary_level=ConstraintLevel(p.dietary_level),
+        preferred_cuisines=list(p.preferred_cuisines or []),
+        max_commute_min=p.max_commute_min,
         status=status,
     )
 
@@ -192,19 +228,32 @@ class GatheringService:
         session: AsyncSession,
         gathering: Gathering,
         expected_revision: int | None = None,
+        *,
+        atomic_only: bool = False,
     ) -> int:
-        target_rev = expected_revision if expected_revision is not None else gathering.revision
-        if gathering.revision != target_rev:
-            raise RevisionConflictError()
-        stmt = (
-            update(Gathering)
-            .where(Gathering.id == gathering.id, Gathering.revision == target_rev)
-            .values(revision=target_rev + 1, updated_at=datetime.now(UTC))
-        )
-        result = await session.execute(stmt)
-        if result.rowcount != 1:
-            await session.rollback()
-            raise RevisionConflictError()
+        if expected_revision is not None and not atomic_only:
+            target_rev = expected_revision
+            if gathering.revision != target_rev:
+                raise RevisionConflictError()
+            stmt = (
+                update(Gathering)
+                .where(Gathering.id == gathering.id, Gathering.revision == target_rev)
+                .values(revision=target_rev + 1, updated_at=datetime.now(UTC))
+            )
+            result = await session.execute(stmt)
+            if result.rowcount != 1:
+                await session.rollback()
+                raise RevisionConflictError()
+            new_rev = target_rev + 1
+        else:
+            stmt = (
+                update(Gathering)
+                .where(Gathering.id == gathering.id)
+                .values(revision=Gathering.revision + 1, updated_at=datetime.now(UTC))
+                .returning(Gathering.revision)
+            )
+            new_rev = int((await session.execute(stmt)).scalar_one())
+
         await session.execute(
             update(DecisionSnapshot)
             .where(
@@ -212,7 +261,7 @@ class GatheringService:
             )
             .values(is_stale=True)
         )
-        gathering.revision = target_rev + 1
+        gathering.revision = new_rev
         return gathering.revision
 
     async def _discover_restaurants(
@@ -222,39 +271,67 @@ class GatheringService:
         participants: list[Participant],
     ) -> list[CandidateRestaurant]:
         coords: list[Coord] = []
+        weighted_origins: list[WeightedOrigin] = []
+        cuisine_counts: dict[str, int] = {}
         for p in participants:
             if p.status == "withdrawn":
                 continue
             origin = _decrypt_origin(self._encryptor, p)
             if origin and "lng" in origin and "lat" in origin:
-                coords.append(Coord(lng=float(origin["lng"]), lat=float(origin["lat"])))
+                coord = Coord(lng=float(origin["lng"]), lat=float(origin["lat"]))
+                coords.append(coord)
+                weighted_origins.append(
+                    WeightedOrigin(coord=coord, mode=TravelMode(p.travel_mode))
+                )
+            for kw in p.preferred_cuisines or []:
+                clean = kw.strip()
+                if clean:
+                    cuisine_counts[clean] = cuisine_counts.get(clean, 0) + 1
+        for kw in gathering.cuisine_keywords or []:
+            clean = kw.strip()
+            if clean:
+                cuisine_counts[clean] = cuisine_counts.get(clean, 0) + 1
 
         hot_hubs = self._city_hubs.get_hot_areas(gathering.city)
-        centers = select_search_centers(coords, hot_hubs, max_centers=2)
-        keyword = gathering.cuisine_keywords[0] if gathering.cuisine_keywords else None
+        all_hubs = self._city_hubs.get_all_hubs(gathering.city)
+        centers = select_search_centers(
+            coords,
+            hot_hubs,
+            max_centers=2,
+            weighted_origins=weighted_origins or None,
+            all_hubs=all_hubs or None,
+        )
+        top_keywords = [
+            k
+            for k, _ in sorted(cuisine_counts.items(), key=lambda pair: (-pair[1], pair[0]))[:2]
+        ]
+        search_terms: list[str | None] = top_keywords if top_keywords else [None]
         seen_ids: set[str] = set()
         models: list[CandidateRestaurant] = []
         for center in centers:
-            found = await self._providers.location.search_restaurants(
-                gathering.city, center, radius_m=2500, keywords=keyword
-            )
-            await record_event(
-                session,
-                "provider_api_called",
-                is_demo=gathering.is_demo,
-                gathering_id=gathering.id,
-                metadata={"provider": self._providers.mode, "kind": "poi"},
-            )
-            for ext in found:
-                if ext.poi_id in seen_ids:
-                    continue
-                seen_ids.add(ext.poi_id)
-                model = _external_to_model(gathering.id, ext)
-                session.add(model)
-                models.append(model)
-                if len(models) >= 8:
+            for keyword in search_terms:
+                found = await self._providers.location.search_restaurants(
+                    gathering.city, center, radius_m=2500, keywords=keyword
+                )
+                await record_event(
+                    session,
+                    "provider_api_called",
+                    is_demo=gathering.is_demo,
+                    gathering_id=gathering.id,
+                    metadata={"provider": self._providers.mode, "kind": "poi"},
+                )
+                for ext in found:
+                    if ext.poi_id in seen_ids:
+                        continue
+                    seen_ids.add(ext.poi_id)
+                    model = _external_to_model(gathering.id, ext)
+                    session.add(model)
+                    models.append(model)
+                    if len(models) >= 10:
+                        break
+                if len(models) >= 10:
                     break
-            if len(models) >= 8:
+            if len(models) >= 10:
                 break
         await session.flush()
         return models
@@ -268,7 +345,7 @@ class GatheringService:
     ) -> None:
         city_code, _ = self._resolve_city_meta(gathering.city)
         active = [p for p in participants if p.status != "withdrawn"]
-        for rest in restaurants[:8]:
+        for rest in restaurants[:12]:
             if rest.coord_lng is None or rest.coord_lat is None:
                 continue
             dest = Coord(lng=rest.coord_lng, lat=rest.coord_lat)
@@ -357,6 +434,7 @@ class GatheringService:
         engine_input = EngineInput(
             target_time=ensure_tz(gathering.target_time),
             dining_duration_min=gathering.dining_duration_min,
+            strict_arrival_time=bool(gathering.strict_arrival_time),
             strategy=SortStrategy(gathering.strategy),
             prioritize_member_id=(
                 str(gathering.prioritize_member_id) if gathering.prioritize_member_id else None
@@ -404,6 +482,27 @@ class GatheringService:
     ) -> tuple[Gathering, str, DecisionSnapshot]:
         raw_host_secret = generate_secret_token()
         share_code = generate_share_code()
+        resolved_target_time = (
+            ensure_tz(req.target_time) if req.target_time is not None else _default_target_time()
+        )
+        strict_arrival = (
+            req.strict_arrival_time
+            if req.strict_arrival_time is not None
+            else (req.target_time is not None)
+        )
+        aggregated_cuisines = list(
+            dict.fromkeys(
+                [
+                    *[kw.strip() for kw in req.cuisine_keywords if kw.strip()],
+                    *[
+                        kw.strip()
+                        for item in req.participants
+                        for kw in item.preferred_cuisines
+                        if kw.strip()
+                    ],
+                ]
+            )
+        )
         gathering = Gathering(
             share_code=share_code,
             host_secret_hash=hash_token(raw_host_secret),
@@ -413,10 +512,17 @@ class GatheringService:
             revision=1,
             title=req.title,
             city=req.city.lower(),
-            target_time=ensure_tz(req.target_time),
+            target_time=resolved_target_time,
+            strict_arrival_time=strict_arrival,
             dining_duration_min=req.dining_duration_min,
-            cuisine_keywords=req.cuisine_keywords,
+            cuisine_keywords=aggregated_cuisines,
             strategy=req.strategy.value,
+        )
+        append_activity(
+            gathering,
+            actor_label="发起人",
+            action="created",
+            summary=f"创建了 {len(req.participants)} 人约饭推荐",
         )
         session.add(gathering)
         await session.flush()
@@ -427,8 +533,18 @@ class GatheringService:
                 if item.budget_max is not None
                 else None
             )
+            budget_level = (
+                ConstraintLevel.MUST.value
+                if (item.budget_max is not None and item.budget_level == ConstraintLevel.ANY)
+                else item.budget_level.value
+            )
             note_cipher = (
                 self._encryptor.encrypt_str(item.private_note) if item.private_note else None
+            )
+            depart_at = (
+                ensure_tz(item.earliest_departure_at)
+                if item.earliest_departure_at is not None
+                else _default_departure_time(resolved_target_time)
             )
             session.add(
                 Participant(
@@ -438,12 +554,14 @@ class GatheringService:
                     status="ready",
                     origin_encrypted=self._encryptor.encrypt_json(item.origin.model_dump()),
                     budget_max_encrypted=budget_cipher,
-                    budget_level=item.budget_level.value,
+                    budget_level=budget_level,
                     private_note_encrypted=note_cipher,
-                    earliest_departure_at=ensure_tz(item.earliest_departure_at),
+                    earliest_departure_at=depart_at,
                     travel_mode=item.travel_mode.value,
                     dietary_tags=item.dietary_tags,
                     dietary_level=item.dietary_level.value,
+                    preferred_cuisines=[kw.strip() for kw in item.preferred_cuisines if kw.strip()],
+                    max_commute_min=item.max_commute_min,
                 )
             )
         await session.flush()
@@ -526,8 +644,43 @@ class GatheringService:
                     "budget_max": _decrypt_budget(self._encryptor, p),
                     "budget_level": p.budget_level,
                     "dietary_tags": p.dietary_tags,
+                    "preferred_cuisines": list(p.preferred_cuisines or []),
+                    "max_commute_min": p.max_commute_min,
+                    "row_version": p.row_version,
                     "private_note": _decrypt_note(self._encryptor, p),
                 }
+            )
+
+        approved_count = 0
+        if snapshot is not None:
+            votes_stmt = select(Vote).where(Vote.snapshot_id == snapshot.id)
+            votes = list((await session.execute(votes_stmt)).scalars())
+            approved_count = sum(1 for v in votes if v.stance in {"approve", "acceptable"})
+
+        group_draft = (
+            render_group_message(decision, target_time=ensure_tz(gathering.target_time))
+            if decision
+            else ""
+        )
+        final_notice_draft = ""
+        if decision and (gathering.confirmed_restaurant_id or decision.recommended):
+            chosen_rest = rest_by_id.get(target_rest_id) if target_rest_id else None
+            rec = decision.recommended
+            final_notice_draft = render_final_notice(
+                target_time=ensure_tz(gathering.confirmed_time or gathering.target_time),
+                restaurant_name=(
+                    chosen_rest.name if chosen_rest else (rec.name if rec else "待定餐厅")
+                ),
+                near_station=(
+                    chosen_rest.near_station if chosen_rest else (rec.near_station if rec else "")
+                ),
+                avg_cost_est=(
+                    chosen_rest.avg_cost_est if chosen_rest else (rec.avg_cost_est if rec else None)
+                ),
+                max_duration_min=rec.max_duration_min if rec else None,
+                approved_count=approved_count,
+                total_members=sum(1 for p in participants if p.status != "withdrawn"),
+                nav_url=nav_links.get("amap"),
             )
 
         return {
@@ -541,6 +694,7 @@ class GatheringService:
             "revision": gathering.revision,
             "is_stale": bool(snapshot.is_stale) if snapshot else False,
             "target_time": ensure_tz(gathering.target_time).isoformat(),
+            "strict_arrival_time": bool(gathering.strict_arrival_time),
             "dining_duration_min": gathering.dining_duration_min,
             "cuisine_keywords": gathering.cuisine_keywords,
             "strategy": gathering.strategy,
@@ -558,6 +712,9 @@ class GatheringService:
                 else None
             ),
             "confirmed_message": gathering.confirmed_message,
+            "group_message_draft": group_draft,
+            "final_notice_draft": final_notice_draft,
+            "recent_changes": list(gathering.activity_log or []),
             "invite_enabled": gathering.invite_enabled,
             "participants": members_payload,
             "decision": decision.model_dump(mode="json") if decision else None,
@@ -567,25 +724,111 @@ class GatheringService:
             ),
         }
 
+    def _check_expected_fields(
+        self, gathering: Gathering, req: RecomputeRequest
+    ) -> list[str]:
+        """Field-level CAS: reject only when a field being updated differs from expected value."""
+        if not req.expected_fields:
+            return []
+        conflicts: list[str] = []
+        current_map: dict[str, Any] = {
+            "strategy": gathering.strategy,
+            "prioritize_member_id": (
+                str(gathering.prioritize_member_id) if gathering.prioritize_member_id else None
+            ),
+            "locked_restaurant_id": (
+                str(gathering.locked_restaurant_id) if gathering.locked_restaurant_id else None
+            ),
+            "target_time": ensure_tz(gathering.target_time).isoformat(),
+            "strict_arrival_time": bool(gathering.strict_arrival_time),
+            "cuisine_keywords": list(gathering.cuisine_keywords or []),
+        }
+        updating_fields: set[str] = set()
+        if req.strategy is not None:
+            updating_fields.add("strategy")
+        if req.prioritize_member_id is not None:
+            updating_fields.add("prioritize_member_id")
+        if req.unlock_restaurant or req.locked_restaurant_id is not None:
+            updating_fields.add("locked_restaurant_id")
+        if req.target_time is not None:
+            updating_fields.add("target_time")
+        if req.strict_arrival_time is not None:
+            updating_fields.add("strict_arrival_time")
+        if req.cuisine_keywords is not None:
+            updating_fields.add("cuisine_keywords")
+
+        for field, expected_val in req.expected_fields.items():
+            if field not in updating_fields or field not in current_map:
+                continue
+            cur_val = current_map[field]
+            if field == "target_time" and isinstance(expected_val, str):
+                try:
+                    if ensure_tz(datetime.fromisoformat(expected_val)) != ensure_tz(
+                        gathering.target_time
+                    ):
+                        conflicts.append(field)
+                except ValueError:
+                    conflicts.append(field)
+            elif cur_val != expected_val:
+                conflicts.append(field)
+        return conflicts
+
     async def recompute(
         self,
         session: AsyncSession,
         gathering: Gathering,
         req: RecomputeRequest,
     ) -> DecisionSnapshot:
-        await self.bump_revision(session, gathering, req.expected_revision)
+        use_field_cas = req.expected_fields is not None and req.expected_revision is None
+        if use_field_cas:
+            conflicts = self._check_expected_fields(gathering, req)
+            if conflicts:
+                raise RevisionConflictError(
+                    "部分公共条件已被他人修改，请确认最新状态后再试",
+                    details={"conflict_fields": conflicts},
+                )
+            await self.bump_revision(session, gathering, None, atomic_only=True)
+        else:
+            await self.bump_revision(session, gathering, req.expected_revision)
+
+        change_notes: list[str] = []
         if req.strategy is not None:
             gathering.strategy = req.strategy.value
+            strategy_label = {
+                "minimax": "最远的人最短",
+                "min_total": "大家合计最短",
+                "prioritize_member": "优先照顾指定成员",
+            }.get(req.strategy.value, req.strategy.value)
+            change_notes.append(f"排序改为「{strategy_label}」")
         if req.prioritize_member_id is not None:
             gathering.prioritize_member_id = uuid.UUID(req.prioritize_member_id)
         if req.unlock_restaurant:
             gathering.locked_restaurant_id = None
+            change_notes.append("解除了锁店")
         elif req.locked_restaurant_id is not None:
             gathering.locked_restaurant_id = uuid.UUID(req.locked_restaurant_id)
+            change_notes.append("锁定了备选餐厅")
         if req.target_time is not None:
             gathering.target_time = ensure_tz(req.target_time)
+            gathering.strict_arrival_time = (
+                req.strict_arrival_time if req.strict_arrival_time is not None else True
+            )
+            change_notes.append(
+                f"开饭时间调为 {gathering.target_time.strftime('%H:%M')}"
+            )
+        elif req.strict_arrival_time is not None:
+            gathering.strict_arrival_time = req.strict_arrival_time
         if req.cuisine_keywords is not None:
             gathering.cuisine_keywords = req.cuisine_keywords
+            change_notes.append("更新了菜系偏好")
+
+        if change_notes:
+            append_activity(
+                gathering,
+                actor_label="发起人",
+                action="recompute",
+                summary=f"发起人{'，'.join(change_notes)}",
+            )
 
         snapshot = await self.compute_and_persist_snapshot(session, gathering, refresh_routes=False)
         await record_event(
@@ -687,6 +930,90 @@ class GatheringService:
         )
         await session.commit()
         return snapshot
+
+    async def batch_import_restaurants(
+        self,
+        session: AsyncSession,
+        gathering: Gathering,
+        req: BatchImportRequest,
+    ) -> tuple[DecisionSnapshot, list[str]]:
+        await self.bump_revision(
+            session, gathering, req.expected_revision, atomic_only=(req.expected_revision is None)
+        )
+        existing_names = {
+            r.name.strip().lower()
+            for r in (
+                await session.execute(
+                    select(CandidateRestaurant).where(
+                        CandidateRestaurant.gathering_id == gathering.id
+                    )
+                )
+            ).scalars()
+        }
+        imported_names: list[str] = []
+        for item in req.items[:5]:
+            clean_name = item.name.strip()
+            if not clean_name or clean_name.lower() in existing_names:
+                continue
+            model: CandidateRestaurant | None = None
+            if item.coord_lng is not None and item.coord_lat is not None:
+                model = CandidateRestaurant(
+                    gathering_id=gathering.id,
+                    poi_id=f"paste_{uuid.uuid4().hex[:10]}",
+                    source="host_provided",
+                    name=clean_name,
+                    address=item.area_hint or "",
+                    near_station=item.area_hint or "",
+                    coord_lng=item.coord_lng,
+                    coord_lat=item.coord_lat,
+                    avg_cost_est=item.avg_cost_hint,
+                    cost_source="host_provided" if item.avg_cost_hint is not None else "unknown",
+                    open_hours_raw=None,
+                    open_hours_source="unknown",
+                    cuisine="备选导入",
+                    tags=["备选导入"],
+                    data_quality=_make_data_quality(item.avg_cost_hint, None),
+                )
+            else:
+                found = await self._providers.location.search_restaurant_by_name(
+                    gathering.city, clean_name
+                )
+                if found:
+                    model = _external_to_model(gathering.id, found[0])
+                    if item.avg_cost_hint is not None:
+                        model.avg_cost_est = item.avg_cost_hint
+                        model.cost_source = "host_provided"
+                    model.data_quality = _make_data_quality(
+                        model.avg_cost_est, model.open_hours_raw
+                    )
+            if model is not None:
+                session.add(model)
+                existing_names.add(model.name.strip().lower())
+                imported_names.append(model.name)
+
+        if not imported_names:
+            raise ValidationDomainError("没有新增可导入的餐厅（可能已存在或未匹配到）")
+
+        await session.flush()
+        append_activity(
+            gathering,
+            actor_label="发起人",
+            action="batch_import",
+            summary=f"从粘贴口令导入了 {len(imported_names)} 家备选店",
+        )
+        snapshot = await self.compute_and_persist_snapshot(
+            session, gathering, refresh_routes=True
+        )
+        await session.commit()
+        await self._event_bus.publish(
+            str(gathering.id),
+            BusEvent(
+                event_type="snapshot_updated",
+                payload={"revision": gathering.revision, "outcome_type": snapshot.outcome_type},
+                revision=gathering.revision,
+            ),
+        )
+        return snapshot, imported_names
 
     async def apply_chat_patch(
         self,
@@ -832,6 +1159,47 @@ class GatheringService:
         gathering.confirmed_time = confirmed_time
         gathering.confirmed_message = final_msg
         gathering.status = "confirmed"
+
+        rest = (
+            await session.execute(
+                select(CandidateRestaurant).where(
+                    CandidateRestaurant.id == gathering.confirmed_restaurant_id
+                )
+            )
+        ).scalar_one_or_none()
+        votes = list(
+            (await session.execute(select(Vote).where(Vote.snapshot_id == snapshot.id))).scalars()
+        )
+        approved_count = sum(1 for v in votes if v.stance in {"approve", "acceptable"})
+        participants = list(
+            (
+                await session.execute(
+                    select(Participant).where(Participant.gathering_id == gathering.id)
+                )
+            ).scalars()
+        )
+        total_active = sum(1 for p in participants if p.status != "withdrawn")
+        nav_links = (
+            build_navigation_links(rest.name, rest.coord_lng, rest.coord_lat) if rest else {}
+        )
+        rec = decision.recommended
+        final_notice = render_final_notice(
+            target_time=confirmed_time,
+            restaurant_name=rest.name if rest else (rec.name if rec else "已选餐厅"),
+            near_station=rest.near_station if rest else (rec.near_station if rec else ""),
+            avg_cost_est=rest.avg_cost_est if rest else (rec.avg_cost_est if rec else None),
+            max_duration_min=rec.max_duration_min if rec else None,
+            approved_count=approved_count,
+            total_members=total_active,
+            nav_url=nav_links.get("amap"),
+        )
+        rest_label = rest.name if rest else "已选餐厅"
+        append_activity(
+            gathering,
+            actor_label="发起人",
+            action="confirmed",
+            summary=f"定案在「{rest_label}」（{confirmed_time.strftime('%H:%M')}）",
+        )
         await record_event(
             session,
             "proposal_confirmed",
@@ -846,4 +1214,5 @@ class GatheringService:
             "confirmed_restaurant_id": str(gathering.confirmed_restaurant_id),
             "confirmed_time": confirmed_time.isoformat(),
             "group_message": final_msg,
+            "final_notice": final_notice,
         }

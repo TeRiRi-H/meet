@@ -23,6 +23,11 @@ _MOCK_TEMPLATES = (
     ("老地方", "家常菜", 76, "10:30-21:30", 380, 4.4),
     ("街角云吞", "小吃快餐", None, None, 420, 4.1),
     ("山茶小院", "江浙菜", 108, "11:30-22:00", 190, 4.8),
+    ("沸点老火锅", "火锅", 118, "11:00-23:30", 240, 4.7),
+    ("蜀风江湖菜", "川菜", 86, "11:00-22:30", 310, 4.5),
+    ("禾木日料", "日料", 136, "11:30-22:00", 210, 4.7),
+    ("炙火烤肉", "烧烤烤肉", 112, "11:30-23:00", 290, 4.6),
+    ("岭南茶餐厅", "粤菜", 88, "10:30-22:00", 170, 4.6),
 )
 
 
@@ -61,13 +66,27 @@ class DemoMockProvider:
         )
         station_label = nearest_hub.name if nearest_hub else "市中心站"
         area_label = nearest_hub.business_area if nearest_hub else "中心商圈"
+        indexed = list(enumerate(_MOCK_TEMPLATES))
+        if kw:
+            kw_low = kw.lower()
+            matching = [
+                pair
+                for pair in indexed
+                if kw_low in pair[1][0].lower() or kw_low in pair[1][1].lower()
+            ]
+            non_matching = [pair for pair in indexed if pair not in matching]
+            selected = (matching + non_matching)[:6]
+        else:
+            selected = indexed[:6]
+
         results: list[ExternalRestaurant] = []
-        for idx, (name, cuisine, cost, hours, metro_m, rating) in enumerate(_MOCK_TEMPLATES):
+        for idx, (name, cuisine, cost, hours, metro_m, rating) in selected:
             offset_lng = ((idx % 3) - 1) * 0.008
             offset_lat = ((idx // 3) - 0.5) * 0.006
             poi_id = f"mock_{city}_{idx}"
             tags = [cuisine, area_label]
-            if kw and kw not in tags:
+            is_kw_match = bool(kw and (kw.lower() in name.lower() or kw.lower() in cuisine.lower()))
+            if kw and is_kw_match and kw not in tags:
                 tags.append(kw)
             results.append(
                 ExternalRestaurant(
@@ -80,7 +99,7 @@ class DemoMockProvider:
                     ),
                     avg_cost_est=cost,
                     open_hours_raw=hours,
-                    cuisine=kw or cuisine,
+                    cuisine=cuisine,
                     tags=tags,
                     business_area=area_label,
                     metro_distance_m=metro_m,
