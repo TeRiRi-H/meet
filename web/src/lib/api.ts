@@ -7,6 +7,7 @@ import type {
   GatheringView,
   MemoryPreferences,
   MemoryProfileResponse,
+  ParsedRestaurantCandidate,
   PublicGatheringSummary,
   SortStrategy,
   TravelMode,
@@ -111,6 +112,20 @@ export const api = {
       body: JSON.stringify(body),
     }),
 
+  demoImportText: (body: {
+    text: string;
+    azhe_delayed?: boolean;
+    xiaoman_budget_cap?: boolean;
+    strategy?: SortStrategy;
+    prioritize_member_id?: string | null;
+    locked_restaurant_id?: string | null;
+    selected_option_key?: string | null;
+  }) =>
+    request<DemoResponse>("/api/v1/demo/dinner/import-text", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
   listCities: () => request<{ cities: CityInfo[] }>("/api/v1/cities"),
   searchHubs: (city: string, q: string) =>
     request<{ source: string; hubs: CityHub[] }>(
@@ -121,19 +136,22 @@ export const api = {
     title: string;
     mode: "solo" | "collab";
     city: string;
-    target_time: string;
+    target_time?: string | null;
+    strict_arrival_time?: boolean | null;
     cuisine_keywords: string[];
     strategy: SortStrategy;
     participants: Array<{
       display_name: string;
       role: "host" | "member";
       origin: { label: string; lng: number; lat: number; hub_id?: string };
-      earliest_departure_at: string;
+      earliest_departure_at?: string | null;
       travel_mode: TravelMode;
       budget_max?: number | null;
       budget_level: ConstraintLevel;
       dietary_tags: string[];
       dietary_level: ConstraintLevel;
+      preferred_cuisines?: string[];
+      max_commute_min?: number | null;
       private_note?: string | null;
     }>;
   }) =>
@@ -152,11 +170,13 @@ export const api = {
     ref: string,
     body: {
       expected_revision?: number;
+      expected_fields?: Record<string, unknown>;
       strategy?: SortStrategy;
       prioritize_member_id?: string;
       locked_restaurant_id?: string;
       unlock_restaurant?: boolean;
       target_time?: string;
+      strict_arrival_time?: boolean;
     },
   ) =>
     request<GatheringView>(
@@ -199,6 +219,34 @@ export const api = {
       hostHeader(ref),
     ),
 
+  parseRestaurantText: (ref: string, text: string) =>
+    request<{
+      candidates: ParsedRestaurantCandidate[];
+      used_llm: boolean;
+      max_import: number;
+    }>(
+      `/api/v1/gatherings/${encodeURIComponent(ref)}/restaurants/parse-text`,
+      { method: "POST", body: JSON.stringify({ text }) },
+      hostHeader(ref),
+    ),
+
+  batchImportRestaurants: (
+    ref: string,
+    items: Array<{
+      name: string;
+      area_hint?: string | null;
+      avg_cost_hint?: number | null;
+      coord_lng?: number | null;
+      coord_lat?: number | null;
+    }>,
+    expected_revision?: number,
+  ) =>
+    request<GatheringView>(
+      `/api/v1/gatherings/${encodeURIComponent(ref)}/restaurants/batch-import`,
+      { method: "POST", body: JSON.stringify({ items, expected_revision }) },
+      hostHeader(ref),
+    ),
+
   confirmGathering: (
     ref: string,
     body: {
@@ -213,6 +261,7 @@ export const api = {
       confirmed_restaurant_id: string;
       confirmed_time: string;
       group_message: string;
+      final_notice: string;
       gathering: GatheringView;
     }>(
       `/api/v1/gatherings/${encodeURIComponent(ref)}/confirm`,
@@ -258,12 +307,14 @@ export const api = {
       origin_lng: number;
       origin_lat: number;
       hub_id?: string;
-      earliest_departure_at: string;
+      earliest_departure_at?: string | null;
       travel_mode: TravelMode;
       budget_max?: number | null;
       budget_level: ConstraintLevel;
       dietary_tags: string[];
       dietary_level: ConstraintLevel;
+      preferred_cuisines?: string[];
+      max_commute_min?: number | null;
       private_note?: string | null;
     },
   ) =>
@@ -276,12 +327,16 @@ export const api = {
     shareCode: string,
     body: {
       expected_revision?: number;
+      expected_participant_version?: number;
       earliest_departure_at?: string;
       late_by_minutes?: number;
       travel_mode?: TravelMode;
       budget_max?: number | null;
       budget_level?: ConstraintLevel;
       dietary_tags?: string[];
+      preferred_cuisines?: string[];
+      max_commute_min?: number | null;
+      clear_max_commute?: boolean;
       private_note?: string | null;
       status?: "ready" | "withdrawn";
       withdraw_reason?: string;
@@ -352,6 +407,15 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ recovery_code }),
     }),
+
+  confirmMemoryProfile: () => {
+    const tok = getStoredToken("pgm_memory");
+    return request<MemoryProfileResponse>(
+      "/api/v1/memory/confirm",
+      { method: "POST" },
+      tok ? { "X-Memory-Token": tok } : {},
+    );
+  },
 
   deleteMemory: () => {
     const tok = getStoredToken("pgm_memory");

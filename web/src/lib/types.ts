@@ -43,6 +43,8 @@ export interface MemberRouteEval {
   duration_min: number | null;
   eta: string | null;
   late_by_min: number;
+  commute_over_min?: number;
+  max_commute_min?: number | null;
   walk_distance_m: number | null;
   mode: TravelMode;
   is_estimate: boolean;
@@ -66,6 +68,8 @@ export interface RestaurantEval {
   has_must_violation: boolean;
   unverified_must_count: number;
   prefer_score: number;
+  matched_cuisines?: string[];
+  cuisine_match_count?: number;
   is_estimate: boolean;
   reason_summary: string;
   delta_vs_baseline?: string | null;
@@ -82,6 +86,7 @@ export interface ConflictOption {
   latest_eta: string | null;
   suggested_time: string | null;
   time_delay_min: number;
+  commute_over_min?: number;
   budget_over_yuan: number;
   tradeoff_text: string;
   large_delay_warning: boolean;
@@ -123,7 +128,27 @@ export interface DemoResponse {
   xiaoman_budget_cap: boolean;
   decision: DecisionResult;
   group_message: string;
+  final_notice?: string;
   navigation_links: NavigationLinks;
+  imported_names?: string[];
+}
+
+export interface ActivityLogEntry {
+  id: string;
+  at: string;
+  actor_label: string;
+  action: string;
+  summary: string;
+  privacy_redacted: boolean;
+}
+
+export interface ParsedRestaurantCandidate {
+  name: string;
+  area_hint?: string | null;
+  avg_cost_hint?: number | null;
+  coord_lng?: number | null;
+  coord_lat?: number | null;
+  source_pattern: string;
 }
 
 export interface VoteCountSummary {
@@ -157,6 +182,9 @@ export interface SoloParticipant {
   budget_max: number | null;
   budget_level: ConstraintLevel;
   dietary_tags: string[];
+  preferred_cuisines?: string[];
+  max_commute_min?: number | null;
+  row_version?: number;
   private_note: string | null;
 }
 
@@ -172,6 +200,9 @@ export interface MyParticipantProfile {
   budget_level: ConstraintLevel;
   dietary_tags: string[];
   dietary_level: ConstraintLevel;
+  preferred_cuisines?: string[];
+  max_commute_min?: number | null;
+  row_version?: number;
   private_note: string | null;
   navigation_links: NavigationLinks;
 }
@@ -187,6 +218,7 @@ export interface GatheringView {
   revision: number;
   is_stale: boolean;
   target_time: string;
+  strict_arrival_time?: boolean;
   dining_duration_min: number;
   cuisine_keywords: string[];
   strategy: SortStrategy;
@@ -201,11 +233,14 @@ export interface GatheringView {
   my_profile?: MyParticipantProfile | null;
   decision: DecisionResult | null;
   votes_summary?: VoteCountSummary[];
+  recent_changes?: ActivityLogEntry[];
   navigation_links: NavigationLinks;
   estimate_disclaimer: string;
   host_secret?: string;
   participant_token?: string;
   group_message_draft?: string;
+  final_notice_draft?: string | null;
+  imported_names?: string[];
 }
 
 export interface PublicGatheringSummary {
@@ -278,6 +313,8 @@ export interface MemoryProfileResponse {
   recovery_code?: string | null;
   preferences: MemoryPreferences | null;
   updated_at?: string;
+  stale_days?: number;
+  needs_reconfirm?: boolean;
 }
 
 export interface AdminMetricsResponse {

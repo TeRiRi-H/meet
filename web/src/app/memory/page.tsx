@@ -19,6 +19,10 @@ export default function MemoryPage() {
   const [recoveryOut, setRecoveryOut] = useState<string | null>(null);
   const [recoverInput, setRecoverInput] = useState("");
   const [hasRecovery, setHasRecovery] = useState(false);
+  const [staleInfo, setStaleInfo] = useState<{ needs: boolean; days: number }>({
+    needs: false,
+    days: 0,
+  });
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -28,6 +32,7 @@ export default function MemoryPage() {
       .then((res) => {
         setOptIn(res.memory_opt_in);
         setHasRecovery(res.has_recovery_code);
+        setStaleInfo({ needs: Boolean(res.needs_reconfirm), days: res.stale_days || 0 });
         if (res.preferences) {
           setCity(res.preferences.default_city || "beijing");
           setOriginLabel(res.preferences.default_origin_label || "");
@@ -65,6 +70,7 @@ export default function MemoryPage() {
     if (res.memory_token) setStoredToken("pgm_memory", res.memory_token);
     else if (!optIn) clearStoredToken("pgm_memory");
     setHasRecovery(res.has_recovery_code);
+    setStaleInfo({ needs: false, days: 0 });
     if (res.recovery_code) setRecoveryOut(res.recovery_code);
     setStatusMsg(optIn ? "已加密保存你的偏好记忆" : "已停用记忆并清空已保存偏好");
   };
@@ -93,6 +99,12 @@ export default function MemoryPage() {
     } catch (err) {
       setStatusMsg(err instanceof Error ? err.message : "恢复失败");
     }
+  };
+
+  const handleReconfirm = async () => {
+    await api.confirmMemoryProfile();
+    setStaleInfo({ needs: false, days: 0 });
+    setStatusMsg("已确认当前偏好仍在使用");
   };
 
   const handleDelete = async () => {
@@ -137,6 +149,19 @@ export default function MemoryPage() {
             开启
           </label>
         </div>
+
+        {optIn && staleInfo.needs && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+            <span>你的常用出发地与预算已超过 {staleInfo.days} 天未更新，搬家或换公司了吗？</span>
+            <button
+              type="button"
+              onClick={() => void handleReconfirm()}
+              className="rounded-full bg-amber-900 px-3 py-1 font-semibold text-white"
+            >
+              仍在使用，确认
+            </button>
+          </div>
+        )}
 
         {optIn && (
           <div className="space-y-3 border-t border-line pt-3">
@@ -213,7 +238,20 @@ export default function MemoryPage() {
             <Check className="h-4 w-4" />
             保存设置
           </button>
-          {optIn && (
+          {optIn && staleInfo.needs && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+            <span>你的常用出发地与预算已超过 {staleInfo.days} 天未更新，搬家或换公司了吗？</span>
+            <button
+              type="button"
+              onClick={() => void handleReconfirm()}
+              className="rounded-full bg-amber-900 px-3 py-1 font-semibold text-white"
+            >
+              仍在使用，确认
+            </button>
+          </div>
+        )}
+
+        {optIn && (
             <button
               type="button"
               onClick={() => void handleSave(true)}

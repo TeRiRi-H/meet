@@ -2,6 +2,7 @@
 
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { Clock, ShieldCheck, Trash2, UserMinus } from "lucide-react";
+import { ActivityStrip } from "@/components/ActivityStrip";
 import { CandidateCard } from "@/components/CandidateCard";
 import { ConfirmedCard } from "@/components/ConfirmedCard";
 import { ConflictChoiceCard } from "@/components/ConflictChoiceCard";
@@ -50,6 +51,8 @@ export default function CollabRoomClient({ shareCode, inviteToken }: Props) {
   const [departTime, setDepartTime] = useState(() => nextFridayEvening(18, 15));
   const [mode, setMode] = useState<TravelMode>("transit");
   const [budgetMax, setBudgetMax] = useState("");
+  const [preferredCuisine, setPreferredCuisine] = useState("");
+  const [maxCommuteMin, setMaxCommuteMin] = useState("");
   const [dietaryText, setDietaryText] = useState("");
   const [privateNote, setPrivateNote] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -140,6 +143,11 @@ export default function CollabRoomClient({ shareCode, inviteToken }: Props) {
         budget_level: budgetMax ? "must" : "any",
         dietary_tags: dietaryText.split(/[\s,，]+/).filter(Boolean),
         dietary_level: "must",
+        preferred_cuisines: preferredCuisine
+          .split(/[\s,，、]+/)
+          .map((s) => s.trim())
+          .filter(Boolean),
+        max_commute_min: maxCommuteMin ? Number(maxCommuteMin) : null,
         private_note: privateNote.trim() || null,
       });
       if (joined.participant_token) {
@@ -164,7 +172,7 @@ export default function CollabRoomClient({ shareCode, inviteToken }: Props) {
     setError(null);
     try {
       const updated = await api.updateMe(shareCode, {
-        expected_revision: view.revision,
+        expected_participant_version: view.my_profile?.row_version,
         ...body,
       });
       setView(updated);
@@ -298,6 +306,29 @@ export default function CollabRoomClient({ shareCode, inviteToken }: Props) {
               />
             </label>
           </div>
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            <label className="block text-xs font-medium text-muted">
+              想吃什么（可选）
+              <input
+                value={preferredCuisine}
+                onChange={(e) => setPreferredCuisine(e.target.value)}
+                placeholder="如：火锅、家常菜、江浙菜"
+                className="mt-1 w-full rounded-xl border border-line px-3 py-2 text-xs text-ink outline-none focus:border-accent"
+              />
+            </label>
+            <label className="block text-xs font-medium text-muted">
+              通勤预期时间上限（分钟，可选）
+              <input
+                type="number"
+                min={5}
+                max={180}
+                value={maxCommuteMin}
+                onChange={(e) => setMaxCommuteMin(e.target.value)}
+                placeholder="如：35"
+                className="mt-1 w-full rounded-xl border border-line px-3 py-2 text-xs text-ink outline-none focus:border-accent"
+              />
+            </label>
+          </div>
           <label className="block text-xs font-medium text-muted">
             私人备注（仅自己可见）
             <input
@@ -421,6 +452,8 @@ export default function CollabRoomClient({ shareCode, inviteToken }: Props) {
       {error && (
         <div className="rounded-xl bg-rose-50 px-3.5 py-2 text-xs text-rose-700">{error}</div>
       )}
+
+      <ActivityStrip items={view.recent_changes} />
 
       <WeatherAlertBanner
         data={weather}

@@ -1,11 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { RotateCcw, Sparkles } from "lucide-react";
+import { ClipboardPaste, RotateCcw, Sparkles } from "lucide-react";
 import { CandidateCard } from "@/components/CandidateCard";
 import { ConflictChoiceCard } from "@/components/ConflictChoiceCard";
 import { GroupMessageModal } from "@/components/GroupMessageModal";
+import { PasteImportModal } from "@/components/PasteImportModal";
 import { StrategyTabs } from "@/components/StrategyTabs";
+import { WhatIfSliders } from "@/components/WhatIfSliders";
 import { api } from "@/lib/api";
 import type { ConflictOption, DemoResponse, SortStrategy } from "@/lib/types";
 
@@ -17,6 +19,8 @@ export default function DemoPage() {
   const [prioritizeMemberId, setPrioritizeMemberId] = useState<string | undefined>();
   const [selectedOptionKey, setSelectedOptionKey] = useState<string | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
+  const [pasteOpen, setPasteOpen] = useState(false);
+  const [customDraft, setCustomDraft] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -157,7 +161,21 @@ export default function DemoPage() {
           >
             {xiaomanBudgetCap ? "✓ 已加入：小满人均 ≤ 80 元" : "② 加入预算限制（人均 ≤ 80 元）"}
           </button>
+          <button
+            type="button"
+            onClick={() => setPasteOpen(true)}
+            className="inline-flex min-h-[38px] items-center gap-1 rounded-xl border border-line bg-canvas px-3 py-1.5 text-xs font-semibold text-ink hover:border-accent"
+          >
+            <ClipboardPaste className="h-3.5 w-3.5 text-accent" />
+            粘贴口令拉店 PK
+          </button>
         </div>
+
+        {data?.imported_names && data.imported_names.length > 0 && (
+          <p className="mt-2 rounded-lg bg-emerald-50 px-3 py-1.5 text-xs text-emerald-800">
+            已从口令导入 {data.imported_names.join("、")} 参与三人对比。
+          </p>
+        )}
 
         {(azheDelayed || xiaomanBudgetCap) && (
           <p className="mt-2.5 rounded-lg bg-canvas px-3 py-1.5 text-xs text-muted">
@@ -187,6 +205,18 @@ export default function DemoPage() {
         <div className="rounded-2xl border border-line bg-white p-8 text-center text-sm text-muted">
           正在计算三人路程与公平方案...
         </div>
+      )}
+
+      {decision && (
+        <WhatIfSliders
+          decision={decision}
+          targetTimeIso={data?.target_time || "2026-12-25T19:00:00+08:00"}
+          strictArrivalTime
+          onNotifyBudgetDraft={(msg) => {
+            setCustomDraft(msg);
+            setModalOpen(true);
+          }}
+        />
       )}
 
       {decision && decision.outcome_type === "conflict" && (
@@ -243,11 +273,32 @@ export default function DemoPage() {
         </details>
       )}
 
+      <PasteImportModal
+        open={pasteOpen}
+        demoMode
+        onClose={() => setPasteOpen(false)}
+        onDemoImport={async (text) => {
+          const res = await api.demoImportText({
+            text,
+            azhe_delayed: azheDelayed,
+            xiaoman_budget_cap: xiaomanBudgetCap,
+            strategy,
+            prioritize_member_id: prioritizeMemberId,
+            selected_option_key: selectedOptionKey,
+          });
+          setData(res);
+        }}
+      />
+
       <GroupMessageModal
         open={modalOpen}
-        message={data?.group_message || ""}
+        message={customDraft || data?.group_message || ""}
+        finalNotice={data?.final_notice}
         navLinks={data?.navigation_links}
-        onClose={() => setModalOpen(false)}
+        onClose={() => {
+          setModalOpen(false);
+          setCustomDraft(null);
+        }}
       />
     </div>
   );

@@ -2,22 +2,26 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
-import { Plus, RefreshCw } from "lucide-react";
+import { ClipboardPaste, Plus, RefreshCw } from "lucide-react";
+import { ActivityStrip } from "@/components/ActivityStrip";
 import { CandidateCard } from "@/components/CandidateCard";
 import { ConfirmedCard } from "@/components/ConfirmedCard";
 import { ConflictChoiceCard } from "@/components/ConflictChoiceCard";
 import { GroupMessageModal } from "@/components/GroupMessageModal";
 import { InvitePanel } from "@/components/InvitePanel";
 import { ManualRestaurantDialog } from "@/components/ManualRestaurantDialog";
+import { PasteImportModal } from "@/components/PasteImportModal";
 import { QuickChatBar } from "@/components/QuickChatBar";
 import { StrategyTabs } from "@/components/StrategyTabs";
 import { WeatherAlertBanner } from "@/components/WeatherAlertBanner";
+import { WhatIfSliders } from "@/components/WhatIfSliders";
 import { api } from "@/lib/api";
 import { formatDateTimeLabel } from "@/lib/format";
 import { subscribeGatheringEvents } from "@/lib/sse";
 import type {
   ConflictOption,
   GatheringView,
+  ParsedRestaurantCandidate,
   RestaurantEval,
   SortStrategy,
   VoteCountSummary,
@@ -37,9 +41,11 @@ export default function HostWorkspacePage() {
   const [chatFeedback, setChatFeedback] = useState<string | null>(null);
   const [clarifications, setClarifications] = useState<string[]>([]);
   const [manualOpen, setManualOpen] = useState(false);
+  const [pasteOpen, setPasteOpen] = useState(false);
   const [patchTarget, setPatchTarget] = useState<RestaurantEval | null>(null);
   const [msgModalOpen, setMsgModalOpen] = useState(false);
   const [modalMessage, setModalMessage] = useState("");
+  const [modalFinalNotice, setModalFinalNotice] = useState("");
   const [staleNotice, setStaleNotice] = useState(false);
 
   const load = useCallback(async () => {
@@ -132,6 +138,7 @@ export default function HostWorkspacePage() {
       });
       setView(res.gathering);
       setModalMessage(res.group_message);
+      setModalFinalNotice(res.final_notice || res.gathering.final_notice_draft || "");
       setMsgModalOpen(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : "确认方案失败");
@@ -221,17 +228,27 @@ export default function HostWorkspacePage() {
               {view.mode === "collab" ? "多人协作模式" : "单人代填模式"}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              setPatchTarget(null);
-              setManualOpen(true);
-            }}
-            className="inline-flex shrink-0 items-center gap-1 rounded-full border border-line px-3 py-1.5 text-xs font-medium text-ink hover:border-accent"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            添加餐厅
-          </button>
+          <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setPasteOpen(true)}
+              className="inline-flex items-center gap-1 rounded-full border border-line px-3 py-1.5 text-xs font-medium text-ink hover:border-accent"
+            >
+              <ClipboardPaste className="h-3.5 w-3.5 text-accent" />
+              粘贴拉店
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setPatchTarget(null);
+                setManualOpen(true);
+              }}
+              className="inline-flex items-center gap-1 rounded-full border border-line px-3 py-1.5 text-xs font-medium text-ink hover:border-accent"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              添加餐厅
+            </button>
+          </div>
         </div>
 
         <div className="mt-3 border-t border-line pt-3">
@@ -260,10 +277,13 @@ export default function HostWorkspacePage() {
         <div className="rounded-xl bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700">{error}</div>
       )}
 
+      <ActivityStrip items={view.recent_changes} />
+
       <WeatherAlertBanner
         data={weather}
         onShareWeatherMessage={(msg) => {
           setModalMessage(msg);
+          setModalFinalNotice(view.final_notice_draft || "");
           setMsgModalOpen(true);
         }}
       />
@@ -276,6 +296,7 @@ export default function HostWorkspacePage() {
           navLinks={view.navigation_links}
           onCopyMessage={() => {
             setModalMessage(view.confirmed_message || "");
+            setModalFinalNotice(view.final_notice_draft || "");
             setMsgModalOpen(true);
           }}
         />
@@ -286,6 +307,30 @@ export default function HostWorkspacePage() {
         invitePath={invitePath}
         onToggle={handleInviteToggle}
       />
+
+      {decision && (
+        <WhatIfSliders
+          decision={decision}
+          targetTimeIso={view.target_time}
+          strictArrivalTime={view.strict_arrival_time}
+          onApplyTimeDelay={async (newIso) => {
+            try {
+              const updated = await api.recompute(view.share_code, {
+                target_time: newIso,
+                strict_arrival_time: true,
+              });
+              setView(updated);
+            } catch (err) {
+              setError(err instanceof Error ? err.message : "应用新时间失败");
+            }
+          }}
+          onNotifyBudgetDraft={(msg) => {
+            setModalMessage(msg);
+            setModalFinalNotice(view.final_notice_draft || "");
+            setMsgModalOpen(true);
+          }}
+        />
+      )}
 
       {decision && decision.outcome_type === "conflict" && (
         <ConflictChoiceCard
@@ -350,9 +395,20 @@ export default function HostWorkspacePage() {
         onSubmit={handleManualSubmit}
       />
 
+      <PasteImportModal
+        open={pasteOpen}
+        onClose={() => setPasteOpen(false)}
+        onParse={(text) => api.parseRestaurantText(view.share_code, text)}
+        onImport={async (items: ParsedRestaurantCandidate[]) => {
+          const updated = await api.batchImportRestaurants(view.share_code, items);
+          setView(updated);
+        }}
+      />
+
       <GroupMessageModal
         open={msgModalOpen}
         message={modalMessage}
+        finalNotice={modalFinalNotice || view.final_notice_draft || undefined}
         navLinks={view.navigation_links}
         calendarUrl={
           view.status === "confirmed"

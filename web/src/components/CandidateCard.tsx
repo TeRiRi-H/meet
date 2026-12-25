@@ -68,6 +68,18 @@ export function CandidateCard({
             {evaluation.near_station ? `${evaluation.near_station}附近` : evaluation.address || "位置待补充"}
             {evaluation.metro_distance_m ? ` · 距地铁约 ${evaluation.metro_distance_m}m` : ""}
           </p>
+          {evaluation.matched_cuisines && evaluation.matched_cuisines.length > 0 && (
+            <div className="mt-1.5 flex flex-wrap gap-1">
+              {evaluation.matched_cuisines.slice(0, 4).map((tag) => (
+                <span
+                  key={tag}
+                  className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700"
+                >
+                  命中想吃 · {tag}
+                </span>
+              ))}
+            </div>
+          )}
         </div>
         <div className="text-right">
           <div className="text-base font-bold text-ink tabular-nums">
@@ -90,7 +102,9 @@ export function CandidateCard({
           <div
             key={mr.member_id}
             className={`flex items-center justify-between rounded-xl px-3 py-2 text-xs ${
-              mr.late_by_min > 0 ? "bg-rose-50 text-rose-800" : "bg-stone-50 text-ink"
+              mr.late_by_min > 0 || (mr.commute_over_min ?? 0) > 0
+                ? "bg-rose-50 text-rose-800"
+                : "bg-stone-50 text-ink"
             }`}
           >
             <span className="font-medium">{mr.display_name}</span>
@@ -99,6 +113,7 @@ export function CandidateCard({
               {" · "}
               {mr.eta ? `${formatTimeHHMM(mr.eta)} 到` : "--:--"}
               {mr.late_by_min > 0 && ` (晚 ${mr.late_by_min} 分)`}
+              {(mr.commute_over_min ?? 0) > 0 && ` (超预期 ${mr.commute_over_min} 分)`}
             </span>
           </div>
         ))}
