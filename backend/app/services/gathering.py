@@ -307,33 +307,41 @@ class GatheringService:
         ]
         search_terms: list[str | None] = top_keywords if top_keywords else [None]
         seen_ids: set[str] = set()
-        models: list[CandidateRestaurant] = []
+        pending_ext: list[ExternalRestaurant] = []
+        poi_calls = 0
+        # Perform all external provider calls before touching the DB session to avoid SQLite locks.
         for center in centers:
             for keyword in search_terms:
                 found = await self._providers.location.search_restaurants(
                     gathering.city, center, radius_m=2500, keywords=keyword
                 )
-                await record_event(
-                    session,
-                    "provider_api_called",
-                    is_demo=gathering.is_demo,
-                    gathering_id=gathering.id,
-                    metadata={"provider": self._providers.mode, "kind": "poi"},
-                )
+                poi_calls += 1
                 for ext in found:
                     if ext.poi_id in seen_ids:
                         continue
                     seen_ids.add(ext.poi_id)
-                    model = _external_to_model(gathering.id, ext)
-                    session.add(model)
-                    models.append(model)
-                    if len(models) >= 10:
+                    pending_ext.append(ext)
+                    if len(pending_ext) >= 10:
                         break
-                if len(models) >= 10:
+                if len(pending_ext) >= 10:
                     break
-            if len(models) >= 10:
+            if len(pending_ext) >= 10:
                 break
-        await session.flush()
+
+        models: list[CandidateRestaurant] = []
+        for _ in range(poi_calls):
+            await record_event(
+                session,
+                "provider_api_called",
+                is_demo=gathering.is_demo,
+                gathering_id=gathering.id,
+                metadata={"provider": self._providers.mode, "kind": "poi"},
+            )
+        for ext in pending_ext:
+            model = _external_to_model(gathering.id, ext)
+            session.add(model)
+            models.append(model)
+        await session.commit()
         return models
 
     async def _compute_routes_for_pairs(
@@ -345,22 +353,28 @@ class GatheringService:
     ) -> None:
         city_code, _ = self._resolve_city_meta(gathering.city)
         active = [p for p in participants if p.status != "withdrawn"]
+        existing_rows = (
+            await session.execute(
+                select(
+                    RouteEstimate.restaurant_id,
+                    RouteEstimate.participant_id,
+                    RouteEstimate.mode,
+                ).where(RouteEstimate.gathering_id == gathering.id)
+            )
+        ).all()
+        existing_keys: set[tuple[uuid.UUID, uuid.UUID, str]] = {
+            (row[0], row[1], row[2]) for row in existing_rows
+        }
+        # Close any read transaction before invoking external providers that write caches.
+        await session.commit()
+
+        pending_routes: list[RouteEstimate] = []
         for rest in restaurants[:12]:
             if rest.coord_lng is None or rest.coord_lat is None:
                 continue
             dest = Coord(lng=rest.coord_lng, lat=rest.coord_lat)
             for p in active:
-                existing = (
-                    await session.execute(
-                        select(RouteEstimate).where(
-                            RouteEstimate.gathering_id == gathering.id,
-                            RouteEstimate.restaurant_id == rest.id,
-                            RouteEstimate.participant_id == p.id,
-                            RouteEstimate.mode == p.travel_mode,
-                        )
-                    )
-                ).scalar_one_or_none()
-                if existing is not None:
+                if (rest.id, p.id, p.travel_mode) in existing_keys:
                     continue
                 origin = _decrypt_origin(self._encryptor, p)
                 if not origin:
@@ -373,7 +387,7 @@ class GatheringService:
                     ensure_tz(p.earliest_departure_at),
                     dest_id=rest.poi_id or str(rest.id),
                 )
-                session.add(
+                pending_routes.append(
                     RouteEstimate(
                         gathering_id=gathering.id,
                         restaurant_id=rest.id,
@@ -385,7 +399,11 @@ class GatheringService:
                         source=res.source,
                     )
                 )
-        await session.flush()
+                existing_keys.add((rest.id, p.id, p.travel_mode))
+
+        if pending_routes:
+            session.add_all(pending_routes)
+            await session.flush()
 
     async def compute_and_persist_snapshot(
         self,
@@ -410,18 +428,20 @@ class GatheringService:
                 )
             ).scalars()
         )
-        if not restaurants and participants:
+        needs_discover = not restaurants and bool(participants)
+        needs_routes = refresh_routes or not (
+            await session.execute(
+                select(RouteEstimate.id)
+                .where(RouteEstimate.gathering_id == gathering.id)
+                .limit(1)
+            )
+        ).first()
+        if needs_discover or needs_routes:
+            # Release any outer write lock before external providers persist caches on SQLite.
+            await session.commit()
+        if needs_discover:
             restaurants = await self._discover_restaurants(session, gathering, participants)
-        if (
-            refresh_routes
-            or not (
-                await session.execute(
-                    select(RouteEstimate.id)
-                    .where(RouteEstimate.gathering_id == gathering.id)
-                    .limit(1)
-                )
-            ).first()
-        ):
+        if needs_routes:
             await self._compute_routes_for_pairs(session, gathering, participants, restaurants)
 
         routes = list(
@@ -937,9 +957,6 @@ class GatheringService:
         gathering: Gathering,
         req: BatchImportRequest,
     ) -> tuple[DecisionSnapshot, list[str]]:
-        await self.bump_revision(
-            session, gathering, req.expected_revision, atomic_only=(req.expected_revision is None)
-        )
         existing_names = {
             r.name.strip().lower()
             for r in (
@@ -950,6 +967,10 @@ class GatheringService:
                 )
             ).scalars()
         }
+        # Release any read transaction and resolve external POI lookups before bumping revision.
+        await session.commit()
+
+        pending_models: list[CandidateRestaurant] = []
         imported_names: list[str] = []
         for item in req.items[:5]:
             clean_name = item.name.strip()
@@ -987,13 +1008,17 @@ class GatheringService:
                         model.avg_cost_est, model.open_hours_raw
                     )
             if model is not None:
-                session.add(model)
+                pending_models.append(model)
                 existing_names.add(model.name.strip().lower())
                 imported_names.append(model.name)
 
         if not imported_names:
             raise ValidationDomainError("没有新增可导入的餐厅（可能已存在或未匹配到）")
 
+        await self.bump_revision(
+            session, gathering, req.expected_revision, atomic_only=(req.expected_revision is None)
+        )
+        session.add_all(pending_models)
         await session.flush()
         append_activity(
             gathering,

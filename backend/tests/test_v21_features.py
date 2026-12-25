@@ -375,3 +375,112 @@ async def test_memory_90_day_staleness_and_confirm() -> None:
             ).json()
             assert confirmed["needs_reconfirm"] is False
             assert confirmed["stale_days"] == 0
+
+
+async def test_file_sqlite_provider_cache_write_no_lock(tmp_path) -> None:
+    from app.models.cache import PoiCache, RouteCache
+    from app.providers.base import ExternalRestaurant, RouteResult
+    from app.providers.cache import (
+        POI_CACHE_TTL_SECONDS,
+        ROUTE_CACHE_TTL_SECONDS,
+        LayeredCacheStore,
+        poi_cache_key,
+        route_cache_key,
+    )
+    from app.providers.mock import DemoMockProvider
+
+    class CachingMockProvider(DemoMockProvider):
+        def __init__(self, cache: LayeredCacheStore) -> None:
+            super().__init__()
+            self._cache = cache
+
+        async def search_restaurants(
+            self,
+            city: str,
+            center: Coord,
+            radius_m: int = 2000,
+            keywords: str | None = None,
+        ) -> list[ExternalRestaurant]:
+            items = await super().search_restaurants(city, center, radius_m, keywords)
+            key = poi_cache_key(city, center.lng, center.lat, keywords)
+            await self._cache.set(
+                "poi",
+                key,
+                {"items": [i.model_dump(mode="json") for i in items]},
+                POI_CACHE_TTL_SECONDS,
+                city=city,
+                geohash_5="test",
+            )
+            return items
+
+        async def estimate_route(
+            self,
+            origin: Coord,
+            dest: Coord,
+            city_code: str,
+            mode: TravelMode,
+            depart_at: datetime,
+            *,
+            dest_id: str = "",
+        ) -> RouteResult:
+            res = await super().estimate_route(
+                origin, dest, city_code, mode, depart_at, dest_id=dest_id
+            )
+            key = route_cache_key(origin.lng, origin.lat, dest_id, mode, depart_at)
+            await self._cache.set(
+                "route",
+                key,
+                res.model_dump(mode="json"),
+                ROUTE_CACHE_TTL_SECONDS,
+            )
+            return res
+
+    db_file = tmp_path / "cache_lock.db"
+    cfg = Settings(
+        app_env="test",
+        database_url=f"sqlite+aiosqlite:///{db_file.as_posix()}",
+        map_provider_mode="mock",
+        allow_insecure_cookies=True,
+        enable_cleanup_scheduler=False,
+    )
+    app = create_app(cfg)
+    cache_store = LayeredCacheStore(app.state.session_factory)
+    caching_provider = CachingMockProvider(cache_store)
+    app.state.providers.location = caching_provider
+    app.state.providers.routing = caching_provider
+
+    async with app.state.db_engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            resp = await client.post(
+                "/api/v1/gatherings",
+                json={
+                    "title": "WAL缓存并发测试",
+                    "mode": "solo",
+                    "city": "beijing",
+                    "is_demo": True,
+                    "participants": [
+                        {
+                            "display_name": "A",
+                            "role": "host",
+                            "origin": {"label": "国贸站", "lng": 116.4618, "lat": 39.9088},
+                        },
+                        {
+                            "display_name": "B",
+                            "role": "member",
+                            "origin": {"label": "望京站", "lng": 116.4694, "lat": 39.9985},
+                        },
+                    ],
+                },
+            )
+            assert resp.status_code == 200
+            assert resp.json()["decision"]["recommended"] is not None
+
+        async with app.state.session_factory() as session:
+            poi_rows = list((await session.execute(select(PoiCache))).scalars())
+            route_rows = list((await session.execute(select(RouteCache))).scalars())
+            assert len(poi_rows) > 0
+            assert len(route_rows) > 0

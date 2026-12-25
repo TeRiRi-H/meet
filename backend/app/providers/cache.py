@@ -6,10 +6,14 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import select
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.core.logging import get_logger
 from app.engine.types import TravelMode
 from app.models.cache import PoiCache, RouteCache, WeatherCache
+
+logger = get_logger(__name__)
 
 POI_CACHE_TTL_SECONDS = 7 * 24 * 3600
 ROUTE_CACHE_TTL_SECONDS = 24 * 3600
@@ -123,35 +127,41 @@ class LayeredCacheStore:
             return
         now_utc = datetime.now(UTC)
         expires_at = now_utc + timedelta(seconds=ttl_seconds)
-        async with self._session_factory() as session:
-            existing = (
-                await session.execute(select(model).where(model.cache_key == key))
-            ).scalar_one_or_none()
-            if existing is not None:
-                existing.payload = payload
-                existing.expires_at = expires_at
-                existing.created_at = now_utc
-            elif model is PoiCache:
-                session.add(
-                    PoiCache(
-                        cache_key=key,
-                        city=city,
-                        geohash_5=geohash_5,
-                        payload=payload,
-                        created_at=now_utc,
-                        expires_at=expires_at,
+        try:
+            async with self._session_factory() as session:
+                existing = (
+                    await session.execute(select(model).where(model.cache_key == key))
+                ).scalar_one_or_none()
+                if existing is not None:
+                    existing.payload = payload
+                    existing.expires_at = expires_at
+                    existing.created_at = now_utc
+                elif model is PoiCache:
+                    session.add(
+                        PoiCache(
+                            cache_key=key,
+                            city=city,
+                            geohash_5=geohash_5,
+                            payload=payload,
+                            created_at=now_utc,
+                            expires_at=expires_at,
+                        )
                     )
-                )
-            else:
-                session.add(
-                    model(
-                        cache_key=key,
-                        payload=payload,
-                        created_at=now_utc,
-                        expires_at=expires_at,
+                else:
+                    session.add(
+                        model(
+                            cache_key=key,
+                            payload=payload,
+                            created_at=now_utc,
+                            expires_at=expires_at,
+                        )
                     )
-                )
-            await session.commit()
+                await session.commit()
+        except OperationalError as exc:
+            logger.warning(
+                "cache_db_write_skipped",
+                extra={"namespace": namespace, "error": type(exc).__name__},
+            )
 
     async def _set_memory(
         self,
